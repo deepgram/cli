@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import struct
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import click
@@ -13,6 +14,11 @@ from deepctl_cmd_listen.captions import StreamingCaptionWriter
 from deepctl_cmd_listen.command import ListenCommand
 from deepctl_cmd_listen.models import ListenResult
 from deepctl_core import AuthManager, BaseResult, Config, DeepgramClient
+
+
+async def _collect(stream):
+    """Collect one async iterator for file-stream pacing assertions."""
+    return [chunk async for chunk in stream]
 
 
 @pytest.fixture
@@ -397,7 +403,9 @@ class TestFluxModelAutoVersion:
         audio = tmp_path / "audio.wav"
         audio.write_bytes(b"RIFFfake")
 
-        with patch("deepctl_cmd_listen.command.create_sagemaker_client", return_value=client):
+        with patch(
+            "deepctl_cmd_listen.command.create_sagemaker_client", return_value=client
+        ):
             asyncio.run(
                 command._sagemaker_listen(
                     endpoint="stt-endpoint",
@@ -424,6 +432,26 @@ class TestFluxModelAutoVersion:
         assert "encoding" not in params
         assert "sample_rate" not in params
         assert "channels" not in params
+
+    def test_sagemaker_wav_file_uses_real_time_pacing(self, command, tmp_path):
+        """Flux file streams match the transport package's WAV pacing example."""
+        audio = tmp_path / "audio.wav"
+        header = bytearray(44)
+        header[:4] = b"RIFF"
+        header[8:12] = b"WAVE"
+        struct.pack_into("<I", header, 24, 16_000)
+        struct.pack_into("<H", header, 32, 2)
+        audio.write_bytes(bytes(header) + b"a" * 8_192)
+
+        with patch(
+            "deepctl_cmd_listen.command.asyncio.sleep", new=AsyncMock()
+        ) as sleep:
+            chunks = asyncio.run(_collect(command._sagemaker_file_chunks(audio)))
+
+        assert b"".join(chunks) == audio.read_bytes()
+        assert sleep.await_count == 2
+        # The first full 8 KiB chunk carries 256 ms of 16 kHz mono PCM.
+        assert sleep.await_args_list[0].args[0] == pytest.approx(8192 / 2 / 16_000)
 
 
 # ── --webvtt / --srt mutual exclusivity ───────────────────────────────────────

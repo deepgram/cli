@@ -946,7 +946,9 @@ class SpeakCommand(BaseCommand):
                 ),
                 "type": str,
                 "is_option": True,
-                "default": _DEFAULT_MODEL,
+                # Resolve the default in handle(): hosted Speak defaults to
+                # Flux, while SageMaker supports Aura Speak v1 only.
+                "default": None,
             },
             {
                 "names": ["--sagemaker-endpoint"],
