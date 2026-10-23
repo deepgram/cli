@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import os
 import signal
+import struct
 import sys
 import threading
 from contextlib import suppress
@@ -1100,9 +1101,8 @@ class ListenCommand(BaseCommand):
                 await asyncio.sleep(0)
                 if mode == "prerecorded_file":
                     assert source is not None
-                    with Path(source).open("rb") as audio:
-                        while chunk := audio.read(8192):
-                            await connection.send_media(chunk)
+                    async for chunk in self._sagemaker_file_chunks(Path(source)):
+                        await connection.send_media(chunk)
                 elif mode == "stream_stdin":
                     while chunk := await asyncio.to_thread(sys.stdin.buffer.read, 4096):
                         await connection.send_media(chunk)
@@ -1162,6 +1162,30 @@ class ListenCommand(BaseCommand):
         if isinstance(message, dict):
             return message
         return cast("dict[str, Any]", vars(message))
+
+    @staticmethod
+    async def _sagemaker_file_chunks(source: Path) -> AsyncIterator[bytes]:
+        """Yield a local file at WAV real-time cadence for SageMaker streaming.
+
+        The SageMaker transport forwards bytes exactly as the SDK provides
+        them; it does not know the source's audio clock. Flux is turn-based and
+        expects a live stream, so mirror the transport package's example: keep
+        the WAV header, send 8 KiB chunks, and sleep for each chunk's duration.
+        Non-WAV files retain the same chunk size but have no trustworthy clock,
+        so they stream without an artificial delay.
+        """
+        sample_rate: int | None = None
+        block_align: int | None = None
+        with source.open("rb") as audio:
+            header = audio.read(44)
+            if header[:4] == b"RIFF" and header[8:12] == b"WAVE" and len(header) >= 34:
+                sample_rate = struct.unpack_from("<I", header, 24)[0]
+                block_align = struct.unpack_from("<H", header, 32)[0]
+            audio.seek(0)
+            while chunk := audio.read(8192):
+                yield chunk
+                if sample_rate and block_align:
+                    await asyncio.sleep(len(chunk) / block_align / sample_rate)
 
     async def _sagemaker_mic_chunks(
         self, sample_rate: int, channels: int
