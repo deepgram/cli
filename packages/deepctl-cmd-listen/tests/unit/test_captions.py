@@ -83,6 +83,28 @@ class TestFmtSrt:
         assert _fmt_srt(-5.0) == "00:00:00,000"
 
 
+# ── StreamingCaptionWriter — timestamp rounding ───────────────────────────────
+
+
+@pytest.mark.parametrize(("fmt", "separator"), [("webvtt", "."), ("srt", ",")])
+@pytest.mark.parametrize(
+    ("start", "end", "expected_start", "expected_end"),
+    [
+        (0.9996, 1.125, "00:00:01.000", "00:00:01.125"),
+        (59.9996, 60.125, "00:01:00.000", "00:01:00.125"),
+        (3599.9994, 3599.9996, "00:59:59.999", "01:00:00.000"),
+    ],
+)
+def test_streaming_timestamp_rounding(
+    capsys, fmt, separator, start, end, expected_start, expected_end
+):
+    writer = StreamingCaptionWriter(fmt)
+    writer.write_entry(_words(("Hello", start, end)), start, end)
+
+    timing = f"{expected_start} --> {expected_end}".replace(".", separator)
+    assert timing in capsys.readouterr().out.splitlines()
+
+
 # ── StreamingCaptionWriter — WebVTT ──────────────────────────────────────────
 
 
