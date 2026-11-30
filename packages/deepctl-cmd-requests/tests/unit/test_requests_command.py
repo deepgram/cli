@@ -1,5 +1,6 @@
 """Tests for requests command."""
 
+from datetime import datetime
 from unittest.mock import Mock, patch
 
 import pytest
@@ -224,6 +225,16 @@ class TestRequestsCommand:
 
         assert result.status == "error"
         assert "API connection failed" in result.message
+
+    def test_list_requests_end_date_without_start_date(self, command, mock_client):
+        """--end-date is forwarded even when --start-date is omitted."""
+        mock_client.list_requests.return_value = {"requests": []}
+
+        command._list_requests(mock_client, None, end_date="2025-11-01")
+
+        kwargs = mock_client.list_requests.call_args.kwargs
+        assert kwargs["start"] is None
+        assert kwargs["end"] == datetime(2025, 11, 1)
 
 
 class TestRequestsOutputGating:
