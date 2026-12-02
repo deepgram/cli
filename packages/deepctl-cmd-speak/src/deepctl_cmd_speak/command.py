@@ -7,7 +7,6 @@ isn't supported for signal semantics.
 
 from __future__ import annotations
 
-import asyncio
 import io
 import os
 import secrets
@@ -1963,6 +1962,8 @@ class SpeakCommand(BaseCommand):
         A file or a player needs the whole utterance (a WAV header declares
         its length), so those buffer and wrap once.
         """
+        import asyncio
+
         to_stdout = audio_file is not None and audio_file.is_stdout
         live = to_stdout or (audio_file is None and player is None)
         rate = int(sample_rate)
@@ -2074,6 +2075,8 @@ class SpeakCommand(BaseCommand):
         receive: Callable[[bytes], None],
     ) -> None:
         """Drive Speak v1's streaming connection and pass audio chunks to ``receive``."""
+        import asyncio
+
         from deepgram.core.events import EventType
         from deepgram.speak.v1.types import SpeakV1Close, SpeakV1Flush, SpeakV1Text
 

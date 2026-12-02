@@ -151,6 +151,11 @@ module = ["tomli"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
+module = ["numpy"]
+# Optional mic dependency, imported lazily on the SageMaker live-mic path.
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
 module = "deepctl_cmd_mcp.*"
 # MCP SDK type stubs are incomplete (decorators, transport parameters)
 disable_error_code = ["call-arg", "no-untyped-call", "no-untyped-def", "untyped-decorator", "misc"]

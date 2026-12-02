@@ -32,7 +32,6 @@ from deepctl_core import (
     CodedErrorResult,
     Config,
     DeepgramClient,
-    get_output_format,
 )
 from deepctl_core.hosts import CredentialHostError
 from deepctl_core.output import (
@@ -316,6 +315,18 @@ def _mic_denied_text() -> str:
             "'Let desktop apps access your microphone'"
         )
     return "\n".join(lines)
+
+
+async def _cancel_and_drain(*tasks: asyncio.Task[Any]) -> None:
+    """Cancel tasks and consume their terminal exceptions during teardown."""
+    for task in tasks:
+        if not task.done():
+            task.cancel()
+    for task in tasks:
+        try:
+            await task
+        except BaseException:
+            pass
 
 
 class ListenCommand(BaseCommand):
@@ -926,6 +937,8 @@ class ListenCommand(BaseCommand):
         caption_format: str | None,
     ) -> BaseResult:
         """Run Listen over the published SageMaker HTTP/2 transport."""
+        import asyncio
+
         if mode == "prerecorded_file":
             assert source is not None
             if not Path(source).is_file():
@@ -1004,6 +1017,8 @@ class ListenCommand(BaseCommand):
         caption_format: str | None,
     ) -> ListenResult:
         """Send audio and receive transcripts through an SDK transport connection."""
+        import asyncio
+
         from deepgram.core.events import EventType
 
         client = create_sagemaker_client(endpoint, region)
@@ -1174,6 +1189,8 @@ class ListenCommand(BaseCommand):
         Non-WAV files retain the same chunk size but have no trustworthy clock,
         so they stream without an artificial delay.
         """
+        import asyncio
+
         sample_rate: int | None = None
         block_align: int | None = None
         with source.open("rb") as audio:
@@ -1191,6 +1208,8 @@ class ListenCommand(BaseCommand):
         self, sample_rate: int, channels: int
     ) -> AsyncIterator[bytes]:
         """Yield microphone frames without a WebSocket-specific dependency."""
+        import asyncio
+
         import numpy as np
         import sounddevice as sd
 
