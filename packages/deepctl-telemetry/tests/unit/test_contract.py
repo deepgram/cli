@@ -357,7 +357,11 @@ def test_documented_fields_equal_what_a_report_holds(
     monkeypatch.setattr(
         telemetry_context,
         "command_context",
-        lambda: {"command": "dg listen", "flags": "--model"},
+        lambda: {
+            "command": "dg listen",
+            "flags": "--model",
+            "module": "deepctl_cmd_listen.command",
+        },
     )
     capturing = _Capturing()
     real_init = sentry_sdk.init

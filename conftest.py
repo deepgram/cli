@@ -65,7 +65,11 @@ def _disable_telemetry(monkeypatch):
     """Keep tests that call `main()` from initializing real telemetry.
 
     The destination also points at a closed loopback port, so a test that
-    re-enables telemetry can never reach a real endpoint.
+    re-enables telemetry can never reach a real endpoint. Without that
+    variable an editable install has no destination, but a suite run against
+    built wheels would report to dg's Sentry project (once the first-run
+    notice has been shown on this machine): a test that removes it must
+    patch the SDK, and one that starts a child process must pass it on.
     """
     monkeypatch.setenv("DEEPCTL_TELEMETRY_DISABLED", "1")
     monkeypatch.setenv("DEEPCTL_TELEMETRY_DSN", "http://k@127.0.0.1:9/1")

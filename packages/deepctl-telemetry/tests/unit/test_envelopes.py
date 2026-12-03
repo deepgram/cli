@@ -139,8 +139,9 @@ def _config(enabled: bool = True) -> Any:
     return SimpleNamespace(config_path=path)
 
 
-def _record_sentinel_command() -> None:
-    """Record context from a real Click parse of the sentinel argv."""
+def _record_sentinel_command(module: str = "deepctl_cmd_read.command") -> None:
+    """Record context from a real Click parse of the sentinel argv, as a
+    command defined in `module` would."""
 
     @click.group()
     @click.option("--api-key")
@@ -151,7 +152,7 @@ def _record_sentinel_command() -> None:
     @click.option("--text")
     @click.pass_context
     def read(ctx: click.Context, text: str | None) -> None:
-        record_command(ctx)
+        record_command(ctx, module)
 
     result = CliRunner().invoke(root, ARGV[1:], prog_name="dg")
     assert result.exit_code == 0, result.output
@@ -220,6 +221,27 @@ def test_error_envelope_contains_only_allowlisted_fields(
     assert tags["cmd.path"] == "dg read"
     assert tags["cmd.flags"] == "--api-key,--text"
     assert set(tags) == {"cmd.path", "cmd.flags", "cli.os", "cli.arch", "cli.python"}
+
+
+@pytest.mark.parametrize(
+    "module", ["acme_payroll.command", "deepctl_atk.command", "__main__", "", "a b"]
+)
+def test_plugin_command_name_and_flags_are_not_sent(
+    transport: CapturingTransport, module: str
+) -> None:
+    """Only a command from one of dg's own packages has its path and flag
+    names sent; a plugin's are its own identifiers."""
+    assert client.init_telemetry(_config(True)) is True
+    _record_sentinel_command(module)
+    _fail_with_sentinels()
+
+    ((kind, event),) = _items(transport)
+    assert kind == "event"
+    assert set(event["tags"]) == {"cli.os", "cli.arch", "cli.python"}
+    payload = _serialized(transport)
+    assert "dg read" not in payload
+    assert "--text" not in payload
+    assert "--api-key" not in payload
 
 
 def test_user_controlled_module_and_type_names_are_not_sent(

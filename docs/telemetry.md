@@ -1,19 +1,20 @@
 # Telemetry
 
-This version of dg sends no telemetry: no error reports, usage data or other telemetry, whether a command succeeds or fails. It has no built-in destination for reports. dg still contacts the Deepgram API for the commands you run, and pypi.org to check for updates.
+When a command fails with an unexpected error, dg sends one error report to Deepgram's Sentry project (`deepgram-cli`). That is all the telemetry dg has: it sends no usage data, and nothing at all when a command succeeds. dg also contacts the Deepgram API for the commands you run, and pypi.org to check for updates.
 
-The error-reporting code is still in dg, and it runs only when `DEEPCTL_TELEMETRY_DSN` points at a sink on this machine (a loopback address such as `127.0.0.1`), which is for tests and local development. A value that points anywhere else is ignored. This page describes what that code does with a loopback sink: when it runs, the switches that turn it off, and the exact fields of a report.
+Reporting is on by default, and dg tells you so once before it sends anything. This page describes when a report is sent, the switches that turn reporting off, and the exact fields of a report. The last line of `dg --help` says whether it is on.
 
 ## When it runs
 
-- **Only with a loopback `DEEPCTL_TELEMETRY_DSN`.** Without one, dg installs no error hooks, never loads the reporting library, and the last line of `dg --help` says "This version of dg sends no telemetry."
-- **At most one report per run**, and only for an unexpected error. Nothing is reported when a command succeeds, for a usage error or another error dg reports to you, or for `--help` and `--version`.
+- **Not before dg has told you.** The first time you run a command at a terminal, dg prints a one-time notice on stderr that says reporting is on and how to turn it off. That run sends nothing, and neither does any run before it; reports start with the next run. The notice isn't printed under `--quiet`, for `--help`, or when dg isn't run by a person at a terminal (a script, a container, an AI agent session), so an install that is only ever used that way never sends a report.
+- **At most one report per run**, and only for an unexpected error. Nothing is reported when a command succeeds, `--help` and `--version` included, or for a usage error or another error dg reports to you.
 - **No network or reporting code on the success path.** The reporting library is loaded only after an unexpected error, so a command that succeeds opens no connection for telemetry.
 - **A short time budget.** dg waits about 0.6 s at most for a report, loading included, and doesn't wait at all when no report was queued.
+- **No proxy.** A report goes straight to Sentry and doesn't use a proxy from your environment or system settings. If Sentry can't be reached that way, the report is dropped.
 
 ## Turn it off
 
-With a loopback sink set, any one of these turns reporting off. They are checked in this order:
+Any one of these turns reporting off. They are checked in this order:
 
 | Switch | Scope |
 |---|---|
@@ -26,17 +27,21 @@ With a loopback sink set, any one of these turns reporting off. They are checked
 
 For `DEEPCTL_TELEMETRY_DISABLED`, `DO_NOT_TRACK` and `CI`, any value except an empty one, `0`, `false`, `no` or `off` turns reporting off. `DEEPCTL_TELEMETRY` turns it off when set to `off`, `0`, `false`, `no` or `disabled`; `log` is described below, and any other value changes nothing. A config file dg won't load (unreadable, too large, not valid YAML, a repeated `telemetry` key, or one dg doesn't trust in an AI agent session) counts as turned off too. A project's `deepgram.yaml` can't change these settings.
 
+Reporting is also off when dg runs from a source checkout (an editable install, such as `uv sync` or `pip install -e .`). dg reads that from its own install metadata, so there is nothing to set.
+
+`DEEPCTL_TELEMETRY_DSN` is for tests and local development. Set to a sink on this machine (a loopback address such as `127.0.0.1`), it replaces Sentry as the destination. Set to anything else, an empty value included, it turns reporting off; it can't send reports to another host. A local sink doesn't wait for the first-run notice, since nothing leaves your machine.
+
 ## See a report
 
-With a loopback sink set, run a command with `DEEPCTL_TELEMETRY=log`. If it fails with an unexpected error and reporting is on, dg prints the report to stderr as one JSON line and sends nothing, not even to the loopback sink.
+Run a command with `DEEPCTL_TELEMETRY=log`. If it fails with an unexpected error and reporting is on, dg prints the report to stderr as one JSON line and sends nothing. This works before the first-run notice has been shown too.
 
 ```sh
-DEEPCTL_TELEMETRY_DSN=http://key@127.0.0.1:9000/1 DEEPCTL_TELEMETRY=log dg listen recording.wav
+DEEPCTL_TELEMETRY=log dg listen recording.wav
 ```
 
 ## Field schema
 
-A report holds these fields and nothing else. A value that doesn't match its expected shape (an identifier, a version string, a command path) is dropped, never shortened or escaped. Names from code outside dg and the libraries it calls, such as a plugin's, are sent as `<other>`.
+A report holds these fields and nothing else. A value that doesn't match its expected shape (an identifier, a version string, a command path) is dropped, never shortened or escaped. Names from code outside dg and the libraries it calls, such as a plugin's, are sent as `<other>`, and a plugin command's path and flag names are left out.
 
 <!-- fields:start -->
 | Field | Contents |
@@ -49,8 +54,8 @@ A report holds these fields and nothing else. A value that doesn't match its exp
 | `environment` | Always `production` |
 | `sdk.name` | Name of the reporting library |
 | `sdk.version` | Version of the reporting library |
-| `tags.cmd.path` | Command path, such as `dg listen` |
-| `tags.cmd.flags` | Names of the flags used, never their values, such as `--model,--output` |
+| `tags.cmd.path` | Command path, such as `dg listen` (dg's own commands only) |
+| `tags.cmd.flags` | Names of the flags used, never their values, such as `--model,--output` (dg's own commands only) |
 | `tags.cli.os` | Operating system, such as `Darwin` |
 | `tags.cli.arch` | CPU architecture, such as `arm64` |
 | `tags.cli.python` | Python version, such as `3.12.4` |
