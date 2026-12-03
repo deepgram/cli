@@ -15,9 +15,8 @@ if TYPE_CHECKING:
 
 
 # Golden text, compared byte for byte with tests/golden/notice_*.txt.
-# NOTICE_ON shows only with a loopback DEEPCTL_TELEMETRY_DSN (tests and local
-# sinks). It names every opt-out: the flag for one run, the env var, the
-# config-file key, and the cross-tool DO_NOT_TRACK and CI.
+# NOTICE_ON is the default. It names every opt-out: the flag for one run,
+# the env var, the config-file key, and the cross-tool DO_NOT_TRACK and CI.
 NOTICE_ON = (
     "Telemetry is on: unexpected errors only, with no flag values, paths or "
     "keys. Turn off: --no-telemetry, DEEPCTL_TELEMETRY_DISABLED=1, or "
@@ -25,8 +24,7 @@ NOTICE_ON = (
     "off too."
 )
 NOTICE_OFF = "Telemetry is off."
-# No destination (no loopback DEEPCTL_TELEMETRY_DSN), or the build switch is
-# off: what every user of this version sees.
+# Only for a build with TELEMETRY_BUILD_ENABLED = False.
 NOTICE_NONE = "This version of dg sends no telemetry."
 
 _installed = False
@@ -43,9 +41,10 @@ def render_notice(config: Config) -> str:
     from .client import _opt_out_source
 
     source = _opt_out_source(config)
-    if source is None:
+    # "notice": on, and waiting only for the first-run notice (first_run.py).
+    if source is None or source == "notice":
         text = NOTICE_ON
-    elif source in ("build", "dsn"):
+    elif source == "build":
         text = NOTICE_NONE
     else:
         text = NOTICE_OFF

@@ -694,8 +694,8 @@ class TestKeyTrustAndAgentState:
     def test_telemetry_sink_changes_the_key(
         self, homes: Homes, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """With a loopback telemetry sink, root --help ends "Telemetry is
-        on" instead of "This version of dg sends no telemetry"."""
+        """DEEPCTL_TELEMETRY_DSN can change the last line of root --help
+        (set to anything but a loopback sink, it reads "Telemetry is off.")."""
         monkeypatch.delenv("DEEPCTL_TELEMETRY_DSN", raising=False)
         assert _cache.key_inputs()["env"]["DEEPCTL_TELEMETRY_DSN"] is None
         monkeypatch.setenv("DEEPCTL_TELEMETRY_DSN", "http://k@127.0.0.1:9/1")

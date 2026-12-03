@@ -57,8 +57,8 @@ HELP_ENV_VARS = (
     "DEEPCTL_TELEMETRY_DISABLED",
     "DO_NOT_TRACK",
     "DEEPCTL_TELEMETRY",
-    # A loopback sink turns the closing "sends no telemetry" line into
-    # "Telemetry is on".
+    # Set to anything but a loopback sink, it turns the closing "Telemetry
+    # is on" line into "Telemetry is off."
     "DEEPCTL_TELEMETRY_DSN",
     "CI",
     "DEEPCTL_EAGER_LOAD",

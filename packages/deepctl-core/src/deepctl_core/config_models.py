@@ -58,7 +58,7 @@ class ToolsConfig(BaseModel):
 
 
 class TelemetryConfig(BaseModel):
-    """Telemetry setting, still accepted. This version sends no telemetry."""
+    """Error-report setting. Read from the user config file only."""
 
     enabled: bool = True
 

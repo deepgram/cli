@@ -1,0 +1,1 @@
+From the next run on, dg reports unexpected errors to Deepgram, with no flag values, paths or keys. Turn off: --no-telemetry, DEEPCTL_TELEMETRY_DISABLED=1, or telemetry.enabled: false in config.yaml. DO_NOT_TRACK=1 and CI turn it off too. This notice is shown once.
