@@ -516,6 +516,7 @@ git clone https://github.com/deepgram/cli && cd cli
 uv sync --group dev
 make dev                                 # Format + lint + test
 make check                               # Format + lint + typecheck (no tests)
+make verify                              # What CI's lint, lockstep and test jobs check
 ```
 
 ### Architecture
