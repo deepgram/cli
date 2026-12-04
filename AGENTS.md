@@ -52,15 +52,19 @@ does not; a change to packaging, dependency floors or `npm/` needs CI.
 
 ## What must stay true
 
-Each of these is enforced by a test. The test's docstring holds the reason;
-read it before changing the behaviour.
+Most of these are enforced by a test, named in brackets. The test's docstring
+holds the reason; read it before changing the behaviour. A rule with no test
+named is held by review. Each rule says what its test checks and no more: do
+not read a wider rule into it.
 
 **Output**
 
-- stdout carries the result and nothing else. Warnings, errors, notices and
-  status go to stderr, and each warning prints once
-  (`tests/unit/test_stream_discipline.py`).
+- Warnings, errors and notices go to stderr, and each warning prints once. In
+  a machine format (`-o json`, `yaml`, `csv`), stdout holds the result and
+  nothing else (`tests/unit/test_stream_discipline.py`).
 - Exit codes: `0` success, `1` error, `2` cancelled. Callers branch on them.
+  `tests/unit/test_main.py` covers the root handlers; a command's own paths
+  are held by review.
 - Output must not fail on a stream whose encoding lacks a character, such as
   cp1252 on Windows (`tests/unit/test_output_encoding.py`).
 
@@ -93,20 +97,26 @@ read it before changing the behaviour.
 
 **Credentials and trust**
 
-- No API key on a command line or in an MCP config's `args`, in code, docs or
-  examples. `dg login --api-key` is the one exemption
-  (`tests/unit/test_mcp_docs_lint.py`).
+- Shipped text never shows an API key on a `dg` command line or in an MCP
+  config's `args`: the READMEs, the website, the sources and the help specs.
+  `dg login --api-key` is the one exemption
+  (`tests/unit/test_mcp_docs_lint.py`). This is about what docs and examples
+  show. The root `--api-key` option exists and is not a violation.
 - A user config that fails to parse never has its content shown; a line can
   hold a key (`tests/unit/test_config_load_errors.py`).
 - A base URL from `--base-url` or `DEEPGRAM_BASE_URL` is never saved to config
   (`tests/unit/test_base_url_persistence.py`).
 - User-facing strings about hosts, credentials and config live in
-  `deepctl_core/messages.py`, keyed by message ID. Hints shown in agent mode
-  never name a flag, variable or file an agent could use to approve its own
-  host.
-- `deepctl_core/agents.py` is the one table for detecting agents.
-  `is_agentic()` decides presentation and prompts; `is_ai_agent()` decides
-  trust. Do not use one for the other's job.
+  `deepctl_core/messages.py`, keyed by message ID. Hints from the host check
+  in agent mode never name a config key, environment variable or flag an
+  agent could use to approve its own host
+  (`packages/deepctl-core/tests/unit/test_agent_hints.py`).
+- `deepctl_core/agents.py` is the one table for detecting agents
+  (`packages/deepctl-core/tests/unit/test_agents.py`). `is_agentic()` decides
+  presentation and prompts; `is_ai_agent()` decides trust, and trust follows
+  the raw agent markers, never `DG_AGENT`
+  (`packages/deepctl-core/tests/unit/test_agent_trust.py`). Do not use one
+  for the other's job.
 
 **Docs**
 
