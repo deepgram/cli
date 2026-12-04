@@ -24,6 +24,12 @@ name: Review
 # * A failure of the model is not a failure of the pull request. Both model
 #   steps may fail without failing the job; the report records what happened.
 #   This check is not part of "All checks" in test.yml and must not be.
+# * No pull request is too large to review, and a review is never passed off
+#   as whole when it was partial. There is no limit on changed lines or on the
+#   number of turns a pass may take. The report says how many of the changed
+#   lines the first pass read, counted from its file-read calls. The timeouts
+#   below are there to stop a run that has hung; a pass that reaches one is
+#   recorded as failed.
 #
 # Pull requests opened by bots, drafts and release PRs are skipped. To review
 # any pull request from a branch of this repository by hand, run this workflow
@@ -63,7 +69,7 @@ jobs:
         !startsWith(github.event.pull_request.head.ref, 'release-please--')
       )
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 240
     permissions:
       contents: read
       pull-requests: read
@@ -151,7 +157,7 @@ jobs:
         id: find
         if: steps.prepare.outputs.run == 'true'
         continue-on-error: true
-        timeout-minutes: 20
+        timeout-minutes: 90
         uses: anthropics/claude-code-action@f3b070c88125d33dbae5653df5f143101d4ea9dc  # v1
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -163,7 +169,6 @@ jobs:
             --permission-mode default
             --tools "Read,Grep,Glob"
             --disallowedTools "mcp__*"
-            --max-turns 80
             --json-schema '${{ steps.prepare.outputs.find_schema }}'
 
       # The model's answer reaches the script through the environment, never
@@ -179,7 +184,7 @@ jobs:
         id: verify
         if: steps.findings.outputs.verify == 'true'
         continue-on-error: true
-        timeout-minutes: 20
+        timeout-minutes: 90
         uses: anthropics/claude-code-action@f3b070c88125d33dbae5653df5f143101d4ea9dc  # v1
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -191,7 +196,6 @@ jobs:
             --permission-mode default
             --tools "Read,Grep,Glob"
             --disallowedTools "mcp__*"
-            --max-turns 80
             --json-schema '${{ steps.prepare.outputs.verify_schema }}'
 
       - name: Record the verdicts

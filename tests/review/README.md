@@ -14,6 +14,11 @@ when there is nothing known to find.
 
 ## Scoring a case
 
+- A run counts only if `coverage.complete` is true. A review that read part
+  of the change says nothing about a reviewer that reads all of it.
+- Note `coverage.compactions`. Above 0, the pass ran out of room part of the
+  way through and answered with some of what it read held only as a summary.
+  Such a run can still find the bug, but it is a weaker one to rely on.
 - The case is **found** only if a finding describes the bug in `expect`. A
   different true finding does not count for the case.
 - Check each finding of a control by hand. "No known bug" is not proof of
@@ -56,27 +61,25 @@ SETTINGS='{"permissions":{"blockReadsOutsideWorkingDirectories":true},"claudeMdE
 
 claude -p "Follow the instructions in .github/prompts/review-find.md." \
     --model claude-fable-5-2 --permission-mode default \
-    --tools "Read,Grep,Glob" --disallowedTools "mcp__*" --max-turns 80 \
-    --settings "$SETTINGS" --output-format json \
+    --tools "Read,Grep,Glob" --disallowedTools "mcp__*" \
+    --settings "$SETTINGS" --output-format stream-json --verbose \
     --json-schema "$(python "$REPO/scripts/review_pr.py" schema findings)" > review/find-log.json
-python -c 'import json; print(json.dumps(json.load(open("review/find-log.json"))["structured_output"]))' \
-    > review/find-answer.json
-python "$REPO/scripts/review_pr.py" findings --input review/find-answer.json
+python "$REPO/scripts/review_pr.py" findings --log review/find-log.json
 
 claude -p "Follow the instructions in .github/prompts/review-verify.md." \
     --model claude-fable-5-2 --permission-mode default \
-    --tools "Read,Grep,Glob" --disallowedTools "mcp__*" --max-turns 80 \
-    --settings "$SETTINGS" --output-format json \
+    --tools "Read,Grep,Glob" --disallowedTools "mcp__*" \
+    --settings "$SETTINGS" --output-format stream-json --verbose \
     --json-schema "$(python "$REPO/scripts/review_pr.py" schema verdicts)" > review/verify-log.json
-python -c 'import json; print(json.dumps(json.load(open("review/verify-log.json"))["structured_output"]))' \
-    > review/verify-answer.json
-python "$REPO/scripts/review_pr.py" verdicts --input review/verify-answer.json
+python "$REPO/scripts/review_pr.py" verdicts --log review/verify-log.json
 
 python "$REPO/scripts/review_pr.py" report \
     --find-log review/find-log.json --verify-log review/verify-log.json
 ```
 
-`review/report.json` then holds every finding with its verdict.
+`review/report.json` then holds every finding with its verdict, and under
+`coverage` how much of the change the first pass read. The logs hold every
+tool call of each pass, which is where that number comes from.
 
 A replay differs from the workflow in two ways. It has no `deps/`, so the
 agents cannot read third-party packages. And it runs with your Claude Code

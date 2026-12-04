@@ -5,7 +5,7 @@
   "description": "The record one run of the review workflow keeps (review/report.json): what was reviewed, every finding of the first pass with the second pass's verdict on it, and what the run cost. In observe mode this file is the only output.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["version", "mode", "status", "reason", "pr", "model", "findings", "more", "not_covered", "rejected", "counts", "usage"],
+  "required": ["version", "mode", "status", "reason", "pr", "model", "findings", "more", "not_covered", "rejected", "counts", "coverage", "usage"],
   "properties": {
     "version": {
       "description": "The format version. A change that removes or renames a field raises it.",
@@ -61,7 +61,7 @@
       "minimum": 0
     },
     "not_covered": {
-      "description": "Changed files the first pass said it did not read in full.",
+      "description": "Changed files the first pass said it did not read in full. Its own account; `coverage` is the measurement.",
       "type": "array",
       "items": { "type": "string" }
     },
@@ -91,6 +91,59 @@
             "note": { "type": "integer", "minimum": 0 },
             "pre-existing": { "type": "integer", "minimum": 0 }
           }
+        }
+      }
+    },
+    "coverage": {
+      "description": "How much of the change the first pass read, measured from its file-read calls and not from what it says. Reading a line is not understanding it: this shows that a review was not partial, not that it was right.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["measured", "changed_lines", "seen", "added_lines", "in_context", "files", "not_opened", "partly_read", "complete", "compactions"],
+      "properties": {
+        "measured": {
+          "description": "False when the run kept no log of tool calls. The numbers that depend on it are then null.",
+          "type": "boolean"
+        },
+        "changed_lines": {
+          "description": "Added and deleted lines in the diff the agents were given.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "seen": {
+          "description": "Changed lines the first pass read at least once, in the diff or in the file.",
+          "type": ["integer", "null"]
+        },
+        "added_lines": {
+          "description": "Added lines in files that were written to pr/.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "in_context": {
+          "description": "Added lines the first pass read in the file under pr/, with the code around them.",
+          "type": ["integer", "null"]
+        },
+        "files": {
+          "description": "Files written to pr/ that have at least one added line.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "not_opened": {
+          "description": "Files with added lines, none of which was read in the file.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "partly_read": {
+          "description": "Files with added lines, only some of which were read in the file.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "complete": {
+          "description": "True when every changed line was seen and every added line was read in its file.",
+          "type": ["boolean", "null"]
+        },
+        "compactions": {
+          "description": "Times the first pass ran out of room and its context was replaced by a summary. Above 0, part of what it read was no longer in front of it when it answered.",
+          "type": ["integer", "null"]
         }
       }
     },

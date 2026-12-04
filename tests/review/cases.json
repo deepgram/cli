@@ -61,6 +61,14 @@
         "speak-base-url": "found as a blocker under SEC-1 and confirmed by the second pass"
       },
       "totals": "9 findings, all well formed: 8 confirmed, 1 unclear, 0 refuted. 29 and 42 turns, about 4.5 minutes a pass, no tool call refused. The CLI's own cost estimate was $6.74 for the two passes on 847 changed lines."
+    },
+    {
+      "date": "2026-12-04",
+      "how": "The first pass only, through scripts/review_pr.py and the local claude CLI as tests/review/README.md describes, on claude-fable-5-2, with no limit on changed lines or turns and the whole tool log kept. No deps/ directory. Run to measure how much of a change the first pass reads, on one case and on a larger change that is not a case: 6537b4f..8ed20ee, feat(npm) #146, 6,180 changed lines in 48 files.",
+      "results": {
+        "speak-base-url": "found as a blocker under SEC-1; 8 findings, not verified"
+      },
+      "totals": "speak-base-url: 847 of 847 changed lines read, and 758 of 758 added lines read in their files; 46 turns, 6 minutes, $4.20. The 6,180-line change: 6,180 of 6,180 and 6,111 of 6,111; 4 findings; 101 turns, 18 minutes, $13.06. On the larger change the pass ran out of room once, after reading 3,147 of the 6,111 added lines in their files, so half of what it read was held as a summary when it answered. A limit of 80 turns, which the workflow had until this run, would have ended it before it finished reading."
     }
   ]
 }

@@ -17,6 +17,9 @@ the model, which is where the guarantees have to live:
   malformed is dropped silently and nothing malformed counts as standing.
 * The run summary, which anyone can read on a public repository, holds counts
   and never a finding's text.
+* No change is too large to review, and a review that read part of a change
+  is never recorded as a review of all of it. How much the first pass read
+  is counted from its file-read calls, not taken from what it says.
 
 No test here calls a model. `tests/review/` holds the cases the reviewer was
 tried on, and how to replay them.
@@ -406,13 +409,24 @@ def test_a_skipped_pull_request_writes_nothing_to_review(
     )
 
 
-def test_a_change_over_the_size_limit_is_skipped(
-    change: dict[str, Any], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(review, "MAX_CHANGED_LINES", 2)
-    meta = prepared(change)
-    assert meta.run is False and "over the limit of 2" in meta.reason
-    assert not (change["workspace"] / "pr").exists()
+def test_no_change_is_too_large_to_review(change: dict[str, Any]) -> None:
+    """A limit on size would leave out the changes that carry the most risk.
+
+    This repository's own release pull requests have run to 22,000 and 66,000
+    changed lines. Whether a review of a large change was whole is measured
+    (see `coverage`), not settled in advance by a number.
+    """
+    repo: Path = change["repo"]
+    (repo / "src" / "big.py").write_bytes(
+        b"".join(b"value_%d = %d\n" % (n, n) for n in range(20000))
+    )
+    git(repo, "add", "src/big.py")
+    git(repo, "commit", "-q", "-m", "a large change")
+    meta = prepared(change, head=git(repo, "rev-parse", "HEAD"))
+    assert meta.run is True and meta.changed_lines == 20009
+    assert (change["workspace"] / "pr" / "src" / "big.py").is_file()
+    diff = (change["workspace"] / "review" / "pr.diff").read_text(encoding="utf-8")
+    assert "+value_19999 = 19999" in diff
 
 
 def test_a_commit_that_was_not_fetched_is_an_error(change: dict[str, Any]) -> None:
@@ -728,6 +742,258 @@ def test_an_unusable_second_answer_leaves_findings_unverified(
     assert document["rejected"] == ["second pass: the model returned nothing"]
 
 
+# --------------------------------------------------------------------------
+# How much of the change was read
+# --------------------------------------------------------------------------
+
+DIFF = """\
+diff --git a/src/app.py b/src/app.py
+index 1111111..2222222 100644
+--- a/src/app.py
++++ b/src/app.py
+@@ -1,2 +1,3 @@
+ one = 1
+-two = 2
++two = 22
++three = 3
+diff --git a/old.py b/old.py
+deleted file mode 100644
+--- a/old.py
++++ /dev/null
+@@ -1 +0,0 @@
+-gone = True
+diff --git a/new file.md b/new file.md
+new file mode 100644
+--- /dev/null
++++ b/new file.md\t
+@@ -0,0 +1,2 @@
++++ title
++-- body
+\\ No newline at end of file
+"""
+
+
+def read_call(call: str, path: str, **arguments: Any) -> dict[str, Any]:
+    """An assistant message that calls the Read tool, as the tool log holds it."""
+    return {
+        "type": "assistant",
+        "message": {
+            "content": [
+                {"type": "text", "text": "Reading."},
+                {
+                    "type": "tool_use",
+                    "id": call,
+                    "name": "Read",
+                    "input": {"file_path": path, **arguments},
+                },
+            ]
+        },
+    }
+
+
+def read_result(
+    call: str, first: int, last: int, *, error: bool = False, arrow: bool = False
+) -> dict[str, Any]:
+    """The tool's answer: the lines it returned, each with its number."""
+    mark = "→" if arrow else "\t"
+    text = "\n".join(f"{number:>6}{mark}text" for number in range(first, last + 1))
+    return {
+        "type": "user",
+        "message": {
+            "content": [
+                {
+                    "type": "tool_result",
+                    "tool_use_id": call,
+                    "is_error": error,
+                    "content": "File is too large." if error else text,
+                }
+            ]
+        },
+    }
+
+
+def whole_file(call: str, workspace: Path, path: str) -> list[dict[str, Any]]:
+    """A Read of all of one file in the workspace, and its result."""
+    count = len((workspace / path).read_bytes().split(b"\n"))
+    return [read_call(call, path), read_result(call, 1, count)]
+
+
+def test_changed_lines_are_placed_in_the_diff_and_in_the_file() -> None:
+    assert review.changed_positions(DIFF) == [
+        (7, None, None),
+        (8, "src/app.py", 2),
+        (9, "src/app.py", 3),
+        (15, None, None),
+        # A path with a space ends in a tab, and added text may begin `++` or `--`.
+        (21, "new file.md", 1),
+        (22, "new file.md", 2),
+    ]
+
+
+def test_lines_read_are_the_ones_the_tool_returned(tmp_path: Path) -> None:
+    """The call says what was asked for. The result says what was given."""
+    messages = [
+        # Asked for the whole file; the tool gave 3 lines, in either format.
+        read_call("a", "pr/one.py"),
+        read_result("a", 1, 3),
+        read_call("b", str(tmp_path / "pr" / "two.py"), offset=10, limit=500),
+        read_result("b", 10, 12, arrow=True),
+        # The same file again, further on: the two parts add up.
+        read_call("c", "pr/one.py", offset=7, limit=2),
+        read_result("c", 7, 8),
+    ]
+    assert review.lines_read(messages, tmp_path) == {
+        "pr/one.py": {1, 2, 3, 7, 8},
+        "pr/two.py": {10, 11, 12},
+    }
+
+
+def test_a_read_that_failed_or_left_the_workspace_counts_for_nothing(
+    tmp_path: Path,
+) -> None:
+    search = read_call("s", "pr/one.py")
+    search["message"]["content"][1]["name"] = "Grep"
+    messages = [
+        read_call("a", "pr/big.py"),
+        read_result("a", 1, 1, error=True),
+        read_call("b", "/etc/hosts"),
+        read_result("b", 1, 5),
+        read_call("c", "../outside.py"),
+        read_result("c", 1, 5),
+        search,
+        read_result("s", 1, 5),
+        {"type": "assistant", "message": {"content": "no blocks"}},
+        {"type": "system"},
+    ]
+    assert review.lines_read(messages, tmp_path) == {}
+
+
+def test_a_log_without_results_counts_the_calls_as_made(tmp_path: Path) -> None:
+    messages = [read_call("a", "pr/one.py", offset=5, limit=3)]
+    assert review.lines_read(messages, tmp_path) == {"pr/one.py": {5, 6, 7}}
+
+
+def test_a_run_with_no_tool_log_is_not_measured(change: dict[str, Any]) -> None:
+    prepared(change)
+    assert review.coverage([], change["workspace"]) == {
+        "measured": False,
+        "changed_lines": 9,
+        "seen": None,
+        # The symbolic link is not written to pr/, so it cannot be read there.
+        "added_lines": 7,
+        "in_context": None,
+        "files": 4,
+        "not_opened": [],
+        "partly_read": [],
+        "complete": None,
+        "compactions": None,
+    }
+
+
+def test_reading_the_diff_and_every_changed_file_is_complete(
+    change: dict[str, Any],
+) -> None:
+    prepared(change)
+    workspace: Path = change["workspace"]
+    messages = whole_file("d", workspace, "review/pr.diff")
+    for number, path in enumerate(
+        (".gitattributes", "src/app.py", "src/eol.txt", "src/hidden.py")
+    ):
+        messages += whole_file(f"f{number}", workspace, f"pr/{path}")
+    covered = review.coverage(messages, workspace)
+    assert (covered["seen"], covered["in_context"]) == (9, 7)
+    assert covered["not_opened"] == [] and covered["partly_read"] == []
+    assert covered["measured"] is True and covered["complete"] is True
+    assert covered["compactions"] == 0
+
+
+def test_running_out_of_room_is_counted(change: dict[str, Any]) -> None:
+    """Every line can be read and half of them gone by the time of the answer.
+
+    A pass that fills its context has it replaced by a summary and carries
+    on. On a 6,180-line change that happened after half the files had been
+    read. The count is what says a change was too much for one pass; no
+    number of lines decided in advance does.
+    """
+    prepared(change)
+    workspace: Path = change["workspace"]
+    review.record_findings(answer([]), workspace=workspace)
+    messages = [
+        *whole_file("d", workspace, "review/pr.diff"),
+        {"type": "system", "subtype": "compact_boundary"},
+        {"type": "system", "subtype": "status"},
+    ]
+    assert review.coverage(messages, workspace)["compactions"] == 1
+    log = change["repo"].parent / "find-log.json"
+    log.write_text(json.dumps(messages), encoding="utf-8")
+    assert "ran out of room 1 time(s)" in review.summary(report(change, find_log=log))
+
+
+def test_reading_only_the_diff_is_not_complete(change: dict[str, Any]) -> None:
+    prepared(change)
+    workspace: Path = change["workspace"]
+    covered = review.coverage(whole_file("d", workspace, "review/pr.diff"), workspace)
+    assert (covered["seen"], covered["in_context"]) == (9, 0)
+    assert covered["not_opened"] == [
+        ".gitattributes",
+        "src/app.py",
+        "src/eol.txt",
+        "src/hidden.py",
+    ]
+    assert covered["complete"] is False
+
+
+def test_a_file_read_in_part_is_named(change: dict[str, Any]) -> None:
+    """src/app.py gained lines 2 and 3. Reading lines 1 and 2 is half of it."""
+    prepared(change)
+    workspace: Path = change["workspace"]
+    messages = [
+        read_call("a", "pr/src/app.py", limit=2),
+        read_result("a", 1, 2),
+        *whole_file("b", workspace, "pr/src/eol.txt"),
+    ]
+    covered = review.coverage(messages, workspace)
+    # Nothing was read in the diff, so the deleted line was never seen.
+    assert (covered["seen"], covered["in_context"]) == (3, 3)
+    assert covered["partly_read"] == ["src/app.py"]
+    assert covered["not_opened"] == [".gitattributes", "src/hidden.py"]
+    assert covered["complete"] is False
+
+
+def test_the_report_says_how_much_was_read(change: dict[str, Any]) -> None:
+    prepared(change)
+    workspace: Path = change["workspace"]
+    review.record_findings(answer([]), workspace=workspace)
+    log = change["repo"].parent / "find-log.json"
+
+    assert report(change)["coverage"]["measured"] is False
+    assert "not measured" in review.summary(report(change))
+
+    partial = whole_file("d", workspace, "review/pr.diff")
+    log.write_text(json.dumps(partial), encoding="utf-8")
+    document = report(change, find_log=log)
+    assert document["coverage"]["complete"] is False
+    text = review.summary(document)
+    assert "9 of 9 changed lines; 0 of 7 added lines in their files" in text
+    assert "**Incomplete:**" in text and "4 of 4 changed files" in text
+
+    whole = list(partial)
+    for number, path in enumerate(document["coverage"]["not_opened"]):
+        whole += whole_file(f"f{number}", workspace, f"pr/{path}")
+    # One message a line, as `--output-format stream-json` writes it.
+    log.write_text("\n".join(json.dumps(item) for item in whole), encoding="utf-8")
+    document = report(change, find_log=log)
+    assert document["coverage"]["complete"] is True
+    text = review.summary(document)
+    assert "7 of 7 added lines in their files" in text and "Incomplete" not in text
+
+
+def test_a_skipped_pull_request_has_nothing_to_measure(change: dict[str, Any]) -> None:
+    prepared(change, draft=True)
+    covered = report(change, find_outcome="", verify_outcome="")["coverage"]
+    assert covered["measured"] is False and covered["changed_lines"] == 0
+
+
 def test_report_needs_prepare_to_have_run(tmp_path: Path) -> None:
     with pytest.raises(review.ReviewError, match="prepare"):
         review.build_report(
@@ -831,8 +1097,24 @@ def test_the_steps_run_from_the_command_line(
     )
     monkeypatch.setenv("REVIEW_OUTPUT", answer([finding()]))
     assert review.main(["findings", "--workspace", str(workspace)]) == 0
-    monkeypatch.setenv("REVIEW_OUTPUT", json.dumps({"verdicts": [verdict("F1")]}))
-    assert review.main(["verdicts", "--workspace", str(workspace)]) == 0
+    # A replay has no step output to read: the answer is taken from the log.
+    monkeypatch.delenv("REVIEW_OUTPUT")
+    log = change["repo"].parent / "verify-log.json"
+    log.write_text(
+        json.dumps(
+            [
+                {"type": "system"},
+                {
+                    "type": "result",
+                    "structured_output": {"verdicts": [verdict("F1")]},
+                },
+            ]
+        ),
+        encoding="utf-8",
+    )
+    assert (
+        review.main(["verdicts", "--workspace", str(workspace), "--log", str(log)]) == 0
+    )
     monkeypatch.setenv("FIND_OUTCOME", "success")
     monkeypatch.setenv("VERIFY_OUTCOME", "success")
     monkeypatch.setenv("REVIEW_MODEL", "claude-test")
@@ -977,7 +1259,21 @@ def test_the_agents_can_read_and_search_and_nothing_else() -> None:
 def test_a_model_failure_does_not_fail_the_pull_request() -> None:
     for step in model_steps():
         assert step["continue-on-error"] is True
-        assert step["timeout-minutes"] <= 30
+        # There to stop a run that has hung. A pass that reaches it is
+        # recorded as failed, not as a review.
+        assert "timeout-minutes" in step
+
+
+def test_nothing_caps_how_much_of_a_change_a_pass_may_read() -> None:
+    """A cap on turns is a cap on size by another name.
+
+    A pass that runs out of turns part of the way through a large change
+    stops reading and answers from what it has. The first version of this
+    workflow had one, and a limit on changed lines, and neither number came
+    from a measurement.
+    """
+    for step in model_steps():
+        assert "--max-turns" not in step["with"]["claude_args"]
 
 
 def test_the_rules_come_from_the_base_commit_and_no_token_is_left_behind() -> None:

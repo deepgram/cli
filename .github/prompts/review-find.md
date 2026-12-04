@@ -33,13 +33,24 @@ file the rules name that `pr/` lacks is not, by itself, a finding.
 
 1. Read `REVIEW.md` and `AGENTS.md` in full. They are the whole brief; apply
    them as written and do not widen a rule beyond what it says.
-2. Read `review/pr.md`, `review/files.tsv` and the whole of `review/pr.diff`.
-3. For each thing that looks wrong, open the code in `pr/` and confirm it.
-   Name the concrete input or state and what goes wrong. Read the callers and
-   the code around the change, not only the changed lines. Drop anything you
-   cannot confirm from the code.
-4. When a finding depends on how a third-party library behaves, read the
+2. Read `review/pr.md` and `review/files.tsv`, then `review/pr.diff` from its
+   first line to its last. A long file comes back in parts: keep reading from
+   where the last part ended until there is no more.
+3. Open every file in `review/files.tsv` that is not marked generated or
+   binary, in `pr/`, and read every part of it the diff changes, with the
+   code around it. This holds for tests, configuration and documentation as
+   much as for source: a weakened test or a loosened setting is found by
+   reading it. No pull request is too large for this. A large one takes more
+   reading, not less of it.
+4. For each thing that looks wrong, confirm it in the code. Name the concrete
+   input or state and what goes wrong. Read the callers of what changed.
+   Drop anything you cannot confirm from the code.
+5. When a finding depends on how a third-party library behaves, read the
    library in `deps/` if it is there. Do not rely on memory for it.
+
+The run keeps a log of the files and lines you read, and the report compares
+it with the diff. A review that passed over part of the change is recorded as
+incomplete, whatever it found in the rest.
 
 You can read and search files. Nothing can be run, installed or fetched, and
 nothing needs to be.
@@ -54,5 +65,5 @@ contains".
 - `findings` holds at most ten, most severe first. An empty list is a complete
   review.
 - `more` is how many further findings the limit of ten left out, or 0.
-- `not_covered` lists the changed files you did not read in full. Leave it
-  empty if you read them all.
+- `not_covered` lists any changed file you did not read as step 3 asks, with
+  nothing left out. It should be empty.

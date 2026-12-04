@@ -64,11 +64,13 @@ SCHEMA_VERSION = 1
 # REVIEW.md: "Report at most ten findings".
 MAX_FINDINGS = 10
 
-# Above this many changed lines, outside generated and binary files, the pull
-# request is not reviewed. The largest change the reviewer has been tried on
-# had 2,300; REVIEW.md asks for a split above 800 (rule SCOPE-1). This is a
-# cost limit to tune from the reports, not a judgement about the change.
-MAX_CHANGED_LINES = 5000
+# There is no limit on the size of a pull request. What is known about a
+# review of any size is how much of the change the first pass read, and that
+# is measured from its tool calls (`coverage`), not taken from its word.
+
+# How many lines the Read tool returns when it is given no range. Used only
+# when a log does not hold the tool's result to read the line numbers from.
+READ_DEFAULT_LINES = 2000
 
 # Whole files REVIEW.md lists under "Files to skip". They are left out of the
 # diff the agents read. tests/unit/test_review_pr.py holds this against
@@ -276,6 +278,8 @@ def diff_text(repo: Path, merge_base: str, head: str) -> bytes:
     excludes = [f":(exclude,glob){pattern}" for pattern in GENERATED]
     return git(
         repo,
+        "-c",
+        "core.quotePath=false",
         "diff",
         "--no-color",
         "--no-ext-diff",
@@ -468,11 +472,6 @@ def prepare(pr: PullRequest, *, repo: Path, workspace: Path, manual: bool) -> Me
         meta.changed_lines = sum(item.lines for item in files if not item.generated)
         if not files:
             meta.reason = "the pull request changes no files"
-        elif meta.changed_lines > MAX_CHANGED_LINES:
-            meta.reason = (
-                f"the pull request changes {meta.changed_lines} lines outside generated files, "
-                f"over the limit of {MAX_CHANGED_LINES}"
-            )
         else:
             meta.not_exported = export_tree(repo, meta.head, workspace / "pr")
             (review / "pr.md").write_text(description(pr, meta), encoding="utf-8")
@@ -660,22 +659,15 @@ def load(path: Path) -> dict[str, Any] | None:
     return document if isinstance(document, dict) else None
 
 
-def pass_usage(outcome: str, log: Path | None) -> dict[str, Any]:
-    """What one model pass cost, read from the action's execution file.
+def log_messages(log: Path | None) -> list[dict[str, Any]]:
+    """The messages of one model pass, from the action's execution file.
 
-    The file is a list of messages (or one JSON message per line) whose last
-    `result` entry carries the totals. Anything else leaves the numbers null:
-    a missing number must not fail the run.
+    The file is a list of messages, or one JSON message per line. A file that
+    is missing or cannot be read gives no messages: nothing here may fail a
+    run over a log.
     """
-    usage: dict[str, Any] = {
-        "outcome": outcome or "not-run",
-        "cost_usd": None,
-        "turns": None,
-        "seconds": None,
-        "denials": None,
-    }
     if log is None or not log.is_file():
-        return usage
+        return []
     text = log.read_text(encoding="utf-8", errors="replace")
     messages: list[Any] = []
     try:
@@ -687,14 +679,207 @@ def pass_usage(outcome: str, log: Path | None) -> dict[str, Any]:
                 messages.append(json.loads(line))
             except json.JSONDecodeError:
                 continue
-    result = next(
-        (
-            item
-            for item in reversed(messages)
-            if isinstance(item, dict) and item.get("type") == "result"
-        ),
-        None,
+    return [item for item in messages if isinstance(item, dict)]
+
+
+def final_result(messages: Sequence[dict[str, Any]]) -> dict[str, Any] | None:
+    """The last `result` message: the pass's totals and its structured answer."""
+    return next(
+        (item for item in reversed(messages) if item.get("type") == "result"), None
     )
+
+
+def blocks(message: dict[str, Any], kind: str) -> list[dict[str, Any]]:
+    """The content blocks of one type in an assistant or user message."""
+    inner = message.get("message")
+    content = inner.get("content") if isinstance(inner, dict) else None
+    if not isinstance(content, list):
+        return []
+    return [
+        block
+        for block in content
+        if isinstance(block, dict) and block.get("type") == kind
+    ]
+
+
+def result_lines(content: Any) -> tuple[int, int] | None:
+    """The first and last line numbers the Read tool printed, if it printed any."""
+    if isinstance(content, list):
+        content = "\n".join(
+            str(block.get("text", "")) for block in content if isinstance(block, dict)
+        )
+    if not isinstance(content, str):
+        return None
+    numbers = [
+        int(number)
+        for number in re.findall(r"^\s*([0-9]+)(?:\t|→)", content, re.MULTILINE)
+    ]
+    return (min(numbers), max(numbers)) if numbers else None
+
+
+def lines_read(
+    messages: Sequence[dict[str, Any]], workspace: Path
+) -> dict[str, set[int]]:
+    """Which lines of which files a pass read, by path from the workspace.
+
+    Taken from the pass's Read calls and their results, so it says what was
+    put in front of the model, whatever the model says it read. A call that
+    was refused or failed counts for nothing. Searching does not count.
+    """
+    root = Path(os.path.realpath(workspace))
+    calls: dict[str, tuple[str, int, int]] = {}
+    read: dict[str, set[int]] = {}
+
+    def record(path: str, first: int, last: int) -> None:
+        read.setdefault(path, set()).update(range(first, last + 1))
+
+    for message in messages:
+        for call in blocks(message, "tool_use"):
+            arguments = call.get("input")
+            if call.get("name") != "Read" or not isinstance(arguments, dict):
+                continue
+            target = arguments.get("file_path")
+            if not isinstance(target, str):
+                continue
+            resolved = Path(os.path.realpath(root / target))
+            if root not in resolved.parents:
+                continue
+            offset = arguments.get("offset")
+            limit = arguments.get("limit")
+            first = offset if isinstance(offset, int) and offset > 0 else 1
+            count = (
+                limit if isinstance(limit, int) and limit > 0 else READ_DEFAULT_LINES
+            )
+            calls[str(call.get("id"))] = (
+                resolved.relative_to(root).as_posix(),
+                first,
+                first + count - 1,
+            )
+        for outcome in blocks(message, "tool_result"):
+            call_id = str(outcome.get("tool_use_id"))
+            if call_id not in calls:
+                continue
+            path, first, last = calls.pop(call_id)
+            if outcome.get("is_error"):
+                continue
+            first, last = result_lines(outcome.get("content")) or (first, last)
+            record(path, first, last)
+    # A log that keeps the calls and not their results: take the calls as made.
+    for path, first, last in calls.values():
+        record(path, first, last)
+    return read
+
+
+def changed_positions(diff: str) -> list[tuple[int, str | None, int | None]]:
+    """Every added or deleted line of a diff: where it is, and where it lands.
+
+    Each entry is (line of the diff, file at the head, line in that file).
+    The file and line are None for a deleted line, which exists only in the
+    diff.
+    """
+    positions: list[tuple[int, str | None, int | None]] = []
+    current: str | None = None
+    in_hunk = False
+    new_line = 0
+    for number, line in enumerate(diff.split("\n"), start=1):
+        if line.startswith("diff --git "):
+            current, in_hunk = None, False
+        elif not in_hunk and line.startswith("+++ "):
+            name = line[4:].split("\t", 1)[0]
+            current = name[2:] if name.startswith("b/") else None
+        elif line.startswith("@@ "):
+            match = re.match(r"@@ -[0-9]+(?:,[0-9]+)? \+([0-9]+)", line)
+            in_hunk, new_line = True, int(match.group(1)) if match else 0
+        elif in_hunk and line.startswith("+"):
+            positions.append((number, current, new_line))
+            new_line += 1
+        elif in_hunk and line.startswith("-"):
+            positions.append((number, None, None))
+        elif in_hunk and not line.startswith("\\"):
+            new_line += 1
+    return positions
+
+
+def coverage(messages: Sequence[dict[str, Any]], workspace: Path) -> dict[str, Any]:
+    """How much of the change the first pass read.
+
+    `seen` counts the changed lines it read at least once, in the diff or in
+    the file. `in_context` counts the added lines it read in the file under
+    pr/, where the code around them is. A symbolic link or a submodule is not
+    written to pr/, so its lines can only be seen in the diff. `compactions`
+    counts the times the pass ran out of room and its context was replaced by
+    a summary: what it had read until then was no longer in front of it when
+    it answered. Reading a line is not understanding it: these numbers say a
+    review was not partial, not that it was right.
+    """
+    meta = load(workspace / "review" / "meta.json") or {}
+    not_exported = set(meta.get("not_exported") or [])
+    diff_path = workspace / "review" / "pr.diff"
+    diff = (
+        diff_path.read_bytes().decode("utf-8", "replace") if diff_path.is_file() else ""
+    )
+    positions = changed_positions(diff)
+    added_by_file: dict[str, set[int]] = {}
+    for _, path, line in positions:
+        if path is not None and line is not None and path not in not_exported:
+            added_by_file.setdefault(path, set()).add(line)
+
+    measured = any(blocks(message, "tool_use") for message in messages)
+    result: dict[str, Any] = {
+        "measured": measured,
+        "changed_lines": len(positions),
+        "seen": None,
+        "added_lines": sum(len(lines) for lines in added_by_file.values()),
+        "in_context": None,
+        "files": len(added_by_file),
+        "not_opened": [],
+        "partly_read": [],
+        "complete": None,
+        "compactions": None,
+    }
+    if not measured:
+        return result
+    result["compactions"] = sum(
+        1
+        for message in messages
+        if message.get("type") == "system"
+        and message.get("subtype") == "compact_boundary"
+    )
+
+    read = lines_read(messages, workspace)
+    diff_read = read.get("review/pr.diff", set())
+    seen = 0
+    for number, path, line in positions:
+        in_file = path is not None and line in read.get(f"pr/{path}", set())
+        seen += 1 if number in diff_read or in_file else 0
+    in_context = 0
+    for path, lines in sorted(added_by_file.items()):
+        covered = len(lines & read.get(f"pr/{path}", set()))
+        in_context += covered
+        if covered == 0:
+            result["not_opened"].append(path)
+        elif covered < len(lines):
+            result["partly_read"].append(path)
+    result["seen"] = seen
+    result["in_context"] = in_context
+    result["complete"] = seen == len(positions) and in_context == result["added_lines"]
+    return result
+
+
+def pass_usage(outcome: str, log: Path | None) -> dict[str, Any]:
+    """What one model pass cost, read from the action's execution file.
+
+    The last `result` message carries the totals. Anything else leaves the
+    numbers null: a missing number must not fail the run.
+    """
+    usage: dict[str, Any] = {
+        "outcome": outcome or "not-run",
+        "cost_usd": None,
+        "turns": None,
+        "seconds": None,
+        "denials": None,
+    }
+    result = final_result(log_messages(log))
     if result is None:
         return usage
     cost = result.get("total_cost_usd")
@@ -796,6 +981,7 @@ def build_report(
             ),
             "standing": standing,
         },
+        "coverage": coverage(log_messages(find_log) if meta["run"] else [], workspace),
         "usage": {
             "find": pass_usage(find_outcome, find_log),
             "verify": pass_usage(verify_outcome, verify_log),
@@ -829,13 +1015,38 @@ def summary(report: dict[str, Any]) -> str:
         or "none"
     )
     lines += [
-        f"- Changed lines reviewed: {pr['changed_lines']} in {pr['files'] - len(pr['generated'])} files",
+        f"- Changed lines: {pr['changed_lines']} in {pr['files'] - len(pr['generated'])} files",
         f"- Findings from the first pass: {counts['found']}"
         + (f" (and {report['more']} more left out)" if report["more"] else ""),
         f"- After the second pass: {counts['confirmed']} confirmed, {counts['refuted']} refuted, "
         f"{counts['unclear']} unclear, {counts['unverified']} not checked",
         f"- Confirmed and well-formed, by severity: {standing}",
     ]
+    covered = report["coverage"]
+    if covered["measured"]:
+        lines.append(
+            f"- Read by the first pass: {covered['seen']} of {covered['changed_lines']} changed lines; "
+            f"{covered['in_context']} of {covered['added_lines']} added lines in their files"
+        )
+        if not covered["complete"]:
+            unread = len(covered["not_opened"]) + len(covered["partly_read"])
+            lines.append(
+                "- **Incomplete:** the first pass did not read the whole change"
+                + (
+                    f"; {unread} of {covered['files']} changed files were not read in full"
+                    if unread
+                    else ""
+                )
+            )
+        if covered["compactions"]:
+            lines.append(
+                f"- The first pass ran out of room {covered['compactions']} time(s): "
+                "what it had read by then was held only as a summary when it answered"
+            )
+    else:
+        lines.append(
+            "- Read by the first pass: not measured (the run kept no tool log)"
+        )
     if report["rejected"]:
         lines.append(f"- Entries that could not be read: {len(report['rejected'])}")
     costs = [
@@ -910,6 +1121,11 @@ def parser() -> argparse.ArgumentParser:
             type=Path,
             help="The answer. Default: the REVIEW_OUTPUT variable.",
         )
+        command.add_argument(
+            "--log",
+            type=Path,
+            help="Take the answer from a pass's log: its last result message.",
+        )
 
     rep = commands.add_parser(
         "report", help="Write review/report.json and print a summary."
@@ -931,6 +1147,10 @@ def parser() -> argparse.ArgumentParser:
 def answer(args: argparse.Namespace) -> str:
     if args.input is not None:
         return str(args.input.read_text(encoding="utf-8"))
+    if args.log is not None:
+        result = final_result(log_messages(args.log)) or {}
+        structured = result.get("structured_output")
+        return json.dumps(structured) if structured is not None else ""
     return os.environ.get("REVIEW_OUTPUT", "")
 
 
