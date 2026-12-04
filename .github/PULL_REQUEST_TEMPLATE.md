@@ -12,8 +12,7 @@
 
 <!-- How was this tested? -->
 
-- [ ] `make check` passes (format, lint, typecheck)
-- [ ] `make dev` passes (format, lint, tests)
+- [ ] `make verify` passes (format, lint, types, lockstep, READMEs, manifest, tests)
 - [ ] Manual testing of affected commands
 
 ## Related issues
