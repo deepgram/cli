@@ -27,7 +27,9 @@ enforces each guarantee; read it first.
 ## Rules
 
 Severity says how much a finding should weigh with the person merging:
-`blocker` (do not merge as is), `should-fix`, or `note`.
+`blocker` (do not merge as is), `should-fix`, or `note`. A fourth label,
+`pre-existing`, marks a problem in code this PR did not change. It is worth
+knowing about and is not the author's to fix here.
 
 ### Public surface
 
@@ -96,6 +98,21 @@ goes deeper than `CLI-1`.
 
 "No findings" is a complete review.
 
+## Files to skip
+
+These are generated. Do not report findings in them. If one is wrong, the
+finding belongs on its source or its generator.
+
+- `uv.lock` and `web/package-lock.json`.
+- `packages/*/README.md`, and the sections of the root `README.md` between
+  `<!-- BEGIN:... -->` and `<!-- END:... -->` markers. `make readmes` writes
+  them.
+- The `help` block of each fragment in `src/deepctl/_manifest.d/`.
+  `uv run python -m deepctl._manifest_build --write-help` writes it.
+
+Golden files, `tests/unit/dependency_allowlist.txt` and `bench/gates.json` are
+not on this list. A change to one of them is reviewed first (rule `TEST-2`).
+
 ## What a finding contains
 
 Every finding has the same fields, so a person can check it and an agent can
@@ -122,6 +139,21 @@ act on it. An invented example:
   its severity would be `blocker`.
 
 Report at most ten findings, most severe first. If there are more, say so.
+
+Open the review with a count by severity, such as "1 blocker, 2 should-fix",
+or with "No findings". The findings follow, and nothing else.
+
+## Reviewing again
+
+A review and its fixes have to converge. When a PR is reviewed a second time:
+
+- Review what changed since the last review, not the whole diff again.
+- Do not repeat a finding already posted. If it was not answered, it stands.
+- When one mistake appears in several places, report it once. Put the finding
+  on the first place and list the others in `evidence`, so one fix covers
+  them all.
+- After three rounds of review and fixes on one PR, raise no new findings.
+  Say that the approach needs a person's look, and stop.
 
 ## Changing this rubric
 
