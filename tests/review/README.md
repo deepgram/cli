@@ -78,7 +78,9 @@ python "$REPO/scripts/review_pr.py" report \
 ```
 
 `review/report.json` then holds every finding with its verdict, and under
-`coverage` how much of the change the first pass read. The logs hold every
+`coverage` how much of the change the first pass read. `review/comment.md` is
+the comment the workflow would post: the confirmed findings and nothing else.
+A replay posts nothing. The logs hold every
 tool call of each pass, which is where that number comes from.
 
 A replay differs from the workflow in two ways. It has no `deps/`, so the

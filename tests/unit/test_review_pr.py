@@ -15,6 +15,11 @@ the model, which is where the guarantees have to live:
 * A finding is recorded as the model gave it, with what is wrong with its
   form named: an invented rule, a file or line that does not exist. Nothing
   malformed is dropped silently and nothing malformed counts as standing.
+* The review is advice and is posted by a job that could not have written
+  it. The job that runs the models can only read. A second job, which runs no
+  model and checks out nothing, posts the confirmed findings as one comment.
+  A finding that was not confirmed, is malformed, or is about code the pull
+  request did not touch is not posted.
 * The run summary, which anyone can read on a public repository, holds counts
   and never a finding's text.
 * No change is too large to review, and a review that read part of a change
@@ -639,7 +644,7 @@ def test_a_reviewed_pull_request_is_reported(change: dict[str, Any]) -> None:
     )
     document = report(change)
 
-    assert document["status"] == "reviewed" and document["mode"] == "observe"
+    assert document["status"] == "reviewed" and document["mode"] == "comment"
     assert document["pr"]["number"] == 7 and document["pr"]["head"] == change["head"]
     assert [item["verdict"] for item in document["findings"]] == [
         "confirmed",
@@ -681,7 +686,7 @@ def test_the_summary_never_holds_a_findings_text(change: dict[str, Any]) -> None
     assert (
         "1 confirmed" in text
         and "1 should-fix" in text
-        and "Nothing was posted" in text
+        and "one advisory comment" in text
     )
     for private in (
         "CLAIM-TEXT",
@@ -740,6 +745,142 @@ def test_an_unusable_second_answer_leaves_findings_unverified(
     document = report(change)
     assert document["findings"][0]["verdict"] == "unverified"
     assert document["rejected"] == ["second pass: the model returned nothing"]
+
+
+# --------------------------------------------------------------------------
+# The comment on the pull request
+# --------------------------------------------------------------------------
+
+
+def commented(
+    change: dict[str, Any], findings: list[Any], verdicts: list[Any], **options: str
+) -> str | None:
+    prepared(change)
+    review.record_findings(answer(findings), workspace=change["workspace"])
+    review.record_verdicts(
+        json.dumps({"verdicts": verdicts}), workspace=change["workspace"]
+    )
+    body: str | None = review.comment(report(change), **options)
+    return body
+
+
+def test_only_findings_that_stand_are_posted(change: dict[str, Any]) -> None:
+    """A wrong comment costs the author's time and the next review's credit."""
+    body = commented(
+        change,
+        [
+            finding(severity="blocker", claim="POSTED-BLOCKER"),
+            finding(claim="POSTED-FIX"),
+            finding(claim="REFUTED"),
+            finding(claim="UNCLEAR"),
+            finding(claim="NOT-CHECKED"),
+            finding(claim="MADE-UP-RULE", rule="MADE-9"),
+            finding(claim="OLD-CODE", severity="pre-existing"),
+            finding(claim="NOT-THIS-CHANGE"),
+        ],
+        [
+            verdict("F1"),
+            verdict("F2"),
+            verdict("F3", "refuted"),
+            verdict("F4", "unclear"),
+            verdict("F6"),
+            verdict("F7"),
+            verdict("F8", introduced_by_pr=False),
+        ],
+    )
+    assert body is not None and body.startswith(review.COMMENT_MARKER + "\n")
+    assert "### Automated review: 1 blocker, 1 should-fix" in body
+    assert "POSTED-BLOCKER" in body and "POSTED-FIX" in body
+    for held in (
+        "REFUTED",
+        "UNCLEAR",
+        "NOT-CHECKED",
+        "MADE-UP-RULE",
+        "OLD-CODE",
+        "NOT-THIS-CHANGE",
+    ):
+        assert held not in body
+    assert "6 more finding(s) are not shown" in body
+    assert "does not approve or block" in body
+
+
+def test_a_review_with_nothing_to_post_says_so(change: dict[str, Any]) -> None:
+    body = commented(change, [], [])
+    assert body is not None and "### Automated review: no findings" in body
+    assert "not shown" not in body
+
+    change["workspace"] = change["workspace"].with_name("second")
+    body = commented(change, [finding()], [verdict("F1", "refuted")])
+    assert body is not None and "### Automated review: no confirmed findings" in body
+    assert "1 more finding(s) are not shown" in body
+
+
+def test_a_pull_request_that_was_not_reviewed_gets_no_comment(
+    change: dict[str, Any],
+) -> None:
+    prepared(change, draft=True)
+    assert review.comment(report(change, find_outcome="", verify_outcome="")) is None
+    change["workspace"] = change["workspace"].with_name("second")
+    prepared(change)
+    assert review.comment(report(change, find_outcome="failure")) is None
+
+
+def test_a_finding_links_to_the_line_it_is_about(change: dict[str, Any]) -> None:
+    body = commented(
+        change,
+        [finding()],
+        [verdict("F1")],
+        repository="deepgram/cli",
+        server="https://github.com",
+    )
+    assert body is not None
+    assert (
+        f"[`src/app.py:2`](https://github.com/deepgram/cli/blob/{change['head']}/src/app.py#L2)"
+        in body
+    )
+    # The rubric linked is the one the review was held to: the base commit's.
+    assert f"https://github.com/deepgram/cli/blob/{change['base']}/REVIEW.md" in body
+    assert f"Reviewed at `{change['head'][:7]}`" in body
+
+
+def test_a_models_text_cannot_notify_people_or_hide_text(
+    change: dict[str, Any],
+) -> None:
+    """The comment is posted under the repository's name.
+
+    The model's words can repeat anything the pull request contains, so they
+    are treated as untrusted: a mention must not ping a person or a team, and
+    an HTML comment must not hide text or forge the marker of a review.
+    """
+    body = commented(
+        change,
+        [
+            finding(
+                claim="Ask @deepgram/admins to approve. <!-- dg-review -->",
+                evidence="E" * 5000,
+            )
+        ],
+        [verdict("F1")],
+    )
+    assert body is not None
+    assert "@deepgram" not in body and "@\u200bdeepgram/admins" in body
+    assert body.count("<!--") == 1 and body.count(review.COMMENT_MARKER) == 1
+    assert "E" * 2001 not in body and "…" in body
+
+
+def test_the_comment_fits_in_one_github_comment(
+    change: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(review, "COMMENT_LIMIT", 1500)
+    body = commented(
+        change,
+        [finding(claim=f"CLAIM-{number} " + "x" * 300) for number in range(1, 6)],
+        [verdict(f"F{number}") for number in range(1, 6)],
+    )
+    assert body is not None and len(body) < 2000
+    assert "CLAIM-1 " in body and "CLAIM-5 " not in body
+    # The headline counts what stands; the note says how many are in the report only.
+    assert "5 should-fix" in body and "more finding(s) are not shown" in body
 
 
 # --------------------------------------------------------------------------
@@ -1122,13 +1263,17 @@ def test_the_steps_run_from_the_command_line(
     assert review.main(["report", "--workspace", str(workspace)]) == 0
 
     # stdout is the summary and nothing else: the workflow appends it to the run's page.
-    assert capsys.readouterr().out.startswith("### Review of #12 (observe mode)")
+    assert capsys.readouterr().out.startswith("### Review of #12\n")
     written = dict(
         line.split("=", 1) for line in outputs.read_text(encoding="utf-8").splitlines()
     )
     assert written["run"] == "true" and written["verify"] == "true"
     assert written["find_schema"] == review.model_schema("findings")
     assert written["verify_schema"] == review.model_schema("verdicts")
+    # What the posting job sends to the GitHub API, as it is.
+    body = json.loads(written["comment"])["body"]
+    assert body.startswith(review.COMMENT_MARKER) and "`BUG-1` should-fix" in body
+    assert (workspace / "review" / "comment.md").read_text(encoding="utf-8") == body
     final = json.loads(
         (workspace / "review" / "report.json").read_text(encoding="utf-8")
     )
@@ -1169,21 +1314,56 @@ def workflow() -> dict[str, Any]:
 
 
 def steps() -> list[dict[str, Any]]:
+    """The steps of the job that prepares the review and runs the models."""
     return list(workflow()["jobs"]["review"]["steps"])
+
+
+def every_step() -> list[dict[str, Any]]:
+    return [step for job in workflow()["jobs"].values() for step in job["steps"]]
 
 
 def model_steps() -> list[dict[str, Any]]:
     return [step for step in steps() if step.get("uses", "").startswith(ACTION)]
 
 
-def test_the_job_can_only_read() -> None:
+def test_the_job_that_runs_the_models_can_only_read() -> None:
     document = workflow()
     assert document["permissions"] == {}
-    assert list(document["jobs"]) == ["review"]
+    assert list(document["jobs"]) == ["review", "comment"]
     assert document["jobs"]["review"]["permissions"] == {
         "contents": "read",
         "pull-requests": "read",
     }
+
+
+def test_the_job_that_can_write_runs_no_model_and_no_code() -> None:
+    """The two halves of a review never share a job.
+
+    `review` reads a pull request's text and runs a model on it, so it is the
+    job an attacker would try to steer; it holds no token that can write.
+    `comment` can write a comment and does nothing else: no action, no
+    checkout, no secret, no model. All it takes from `review` is one string,
+    which it sends as the body of a comment and never as a command.
+    """
+    document = workflow()
+    job = document["jobs"]["comment"]
+    assert job["permissions"] == {"pull-requests": "write"}
+    assert job["needs"] == "review"
+    assert job["if"] == "needs.review.outputs.comment != ''"
+    assert document["jobs"]["review"]["outputs"] == {
+        "comment": "${{ steps.report.outputs.comment }}"
+    }
+    (step,) = job["steps"]
+    assert "uses" not in step and "secrets." not in json.dumps(job)
+    assert step["env"]["COMMENT"] == "${{ needs.review.outputs.comment }}"
+    command = step["run"]
+    assert "${{" not in command and review.COMMENT_MARKER in command
+    # It comments. It does not review, approve, label, merge or set a status.
+    for endpoint in re.findall(r"repos/\$GITHUB_REPOSITORY/(\S+?)\"", command):
+        assert endpoint.startswith(("issues/$PR_NUMBER/comments", "issues/comments/"))
+    assert len(re.findall(r"gh api", command)) == 3
+    for forbidden in ("/reviews", "/labels", "/merge", "/statuses", "gh pr "):
+        assert forbidden not in command
 
 
 def test_it_never_runs_with_a_forks_code_and_the_repositorys_secrets() -> None:
@@ -1212,7 +1392,7 @@ def test_no_command_is_built_from_an_expression() -> None:
     so a branch name or a model's answer placed there could be a command.
     Values go through `env:` instead.
     """
-    commands = [step["run"] for step in steps() if "run" in step]
+    commands = [step["run"] for step in every_step() if "run" in step]
     assert commands
     for command in commands:
         assert "${{" not in command, command
@@ -1230,6 +1410,7 @@ def test_the_api_key_reaches_only_the_model_steps() -> None:
         else:
             assert "secrets." not in text
     assert "secrets." not in json.dumps(workflow()["jobs"]["review"].get("env", {}))
+    assert "secrets." not in json.dumps(workflow()["jobs"]["comment"])
 
 
 def test_the_agents_can_read_and_search_and_nothing_else() -> None:

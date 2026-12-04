@@ -11,11 +11,13 @@ their form:
                 the PR's description, its diff, and its files at the head commit
     findings    check the first pass's answer and number the findings
     verdicts    check the second pass's answer against those findings
-    report      join the two into review/report.json and print a summary
+    report      join the two into review/report.json, write the comment for
+                the pull request and print a summary
     schema      print a model-output schema on one line, for `--json-schema`
 
-The workflow runs in observe mode: the report is kept as an artifact and
-nothing is posted to the pull request.
+The review is advice. The findings that the second pass confirmed are posted
+to the pull request as one comment, by a job that runs no model; the whole
+report is kept as an artifact. Nothing here approves, blocks or labels.
 
 The agents work in one directory, laid out the same way in CI and locally:
 
@@ -52,6 +54,7 @@ import sys
 from dataclasses import asdict, dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
+from urllib.parse import quote
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -63,6 +66,12 @@ SCHEMA_VERSION = 1
 
 # REVIEW.md: "Report at most ten findings".
 MAX_FINDINGS = 10
+
+# The comment a run posts starts with this, so a later run on the same pull
+# request can find it and replace it. GitHub refuses a comment over 65,536
+# characters.
+COMMENT_MARKER = "<!-- dg-review -->"
+COMMENT_LIMIT = 60000
 
 # There is no limit on the size of a pull request. What is known about a
 # review of any size is how much of the change the first pass read, and that
@@ -522,8 +531,8 @@ def check_finding(
 
     Returns (finding, problems). The finding is None when the entry cannot be
     read as one, and problems then says why. Otherwise problems lists what is
-    wrong with a finding that is kept: this run only observes, so a finding
-    with a made-up rule or line is recorded with the fault named, not hidden.
+    wrong with a finding that is kept: a finding with a made-up rule or line
+    is recorded in the report with the fault named, and is not posted.
     """
     if not isinstance(entry, dict):
         return None, ["not an object"]
@@ -953,7 +962,7 @@ def build_report(
 
     return {
         "version": SCHEMA_VERSION,
-        "mode": "observe",
+        "mode": "comment",
         "status": status,
         "reason": reason,
         "pr": {
@@ -997,12 +1006,7 @@ def summary(report: dict[str, Any]) -> str:
     """
     pr = report["pr"]
     number = f"#{pr['number']}" if pr["number"] is not None else "a replay"
-    lines = [
-        f"### Review of {number} (observe mode)",
-        "",
-        "Nothing was posted to the pull request.",
-        "",
-    ]
+    lines = [f"### Review of {number}", ""]
     if report["status"] != "reviewed":
         lines.append(f"**{report['status'].capitalize()}:** {report['reason']}.")
         return "\n".join(lines) + "\n"
@@ -1056,7 +1060,116 @@ def summary(report: dict[str, Any]) -> str:
     ]
     if costs:
         lines.append(f"- Estimated model cost: ${sum(costs):.2f}")
-    lines += ["", "The findings are in the `review/report.json` artifact of this run."]
+    lines += [
+        "",
+        "The findings that stand go to the pull request as one advisory comment. "
+        "All of them are in the `review/report.json` artifact of this run.",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def plain(text: str, limit: int = 2000) -> str:
+    """A model's text, made safe to post under the repository's name.
+
+    The text can echo anything in the pull request. It must not notify
+    people, hide text in a comment of its own, or run on without end.
+    """
+    text = text.strip().replace("@", "@\u200b").replace("<!--", "&lt;!--")
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
+def posted(report: dict[str, Any]) -> list[dict[str, Any]]:
+    """The findings that go to the pull request.
+
+    Confirmed by the second pass, well formed, and about this change. A
+    problem in code the pull request did not touch stays in the report: it is
+    not the author's to fix, and a comment on a public pull request is no
+    place to describe a fault in code that has already shipped.
+    """
+    return [
+        item
+        for item in report["findings"]
+        if item["verdict"] == "confirmed"
+        and not item["problems"]
+        and item["severity"] != "pre-existing"
+        and item["introduced_by_pr"] is not False
+    ]
+
+
+def comment(
+    report: dict[str, Any], *, repository: str = "", server: str = ""
+) -> str | None:
+    """The comment for the pull request, or None when there was no review."""
+    if report["status"] != "reviewed":
+        return None
+    pr = report["pr"]
+    web = f"{server}/{repository}" if repository and server else ""
+    findings = posted(report)
+    by_severity = [
+        f"{count} {severity}"
+        for severity in SEVERITIES
+        if (count := sum(1 for item in findings if item["severity"] == severity))
+    ]
+    if by_severity:
+        headline = ", ".join(by_severity)
+    elif report["findings"]:
+        headline = "no confirmed findings"
+    else:
+        headline = "no findings"
+    rubric = f"[REVIEW.md]({web}/blob/{pr['base']}/REVIEW.md)" if web else "REVIEW.md"
+    lines = [
+        COMMENT_MARKER,
+        f"### Automated review: {headline}",
+        "",
+        f"Advice from an AI reviewer working to {rubric}. It does not approve or "
+        "block this pull request: a person decides. A second pass tried to "
+        "disprove each finding below and could not.",
+    ]
+
+    used = sum(len(line) for line in lines)
+    shown = 0
+    for number, item in enumerate(findings, start=1):
+        where = f"{item['file']}:{item['line']}"
+        place = (
+            f"[`{where}`]({web}/blob/{pr['head']}/{quote(item['file'])}#L{item['line']})"
+            if web
+            else f"`{where}`"
+        )
+        block = [
+            "",
+            f"#### {number}. `{item['rule']}` {item['severity']} · {place}",
+            "",
+            plain(item["claim"]),
+            "",
+            f"**Evidence.** {plain(item['evidence'])}",
+            "",
+            f"**Suggestion.** {plain(item['suggestion'])}",
+        ]
+        size = sum(len(line) + 1 for line in block)
+        if used + size > COMMENT_LIMIT:
+            break
+        lines += block
+        used += size
+        shown += 1
+
+    notes = [f"Reviewed at `{pr['head'][:7]}`."]
+    covered = report["coverage"]
+    if covered["measured"]:
+        notes.append(
+            f"Read {covered['seen']} of {covered['changed_lines']} changed lines."
+        )
+        if not covered["complete"]:
+            notes.append(
+                "**The review was partial: not every changed file was read in full.**"
+            )
+    held = len(report["findings"]) - shown + report["more"]
+    if held:
+        notes.append(
+            f"{held} more finding(s) are not shown: not confirmed, not checked, "
+            "about code this change did not touch, or over the limit. "
+            "They are in the report kept with the workflow run."
+        )
+    lines += ["", "---", "", " ".join(notes)]
     return "\n".join(lines) + "\n"
 
 
@@ -1229,6 +1342,16 @@ def run_report(args: argparse.Namespace) -> int:
     )
     path = args.workspace / "review" / "report.json"
     path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    body = comment(
+        report,
+        repository=os.environ.get("GITHUB_REPOSITORY", ""),
+        server=os.environ.get("GITHUB_SERVER_URL", ""),
+    )
+    if body is not None:
+        (args.workspace / "review" / "comment.md").write_text(body, encoding="utf-8")
+    # The request body for the GitHub API, on one line. The job that posts it
+    # holds a token that can write and runs nothing else.
+    write_outputs({"comment": json.dumps({"body": body}) if body is not None else ""})
     sys.stdout.write(summary(report))
     return 0
 

@@ -1,10 +1,10 @@
 # Review a pull request: find
 
-You are reviewing one pull request to this repository. The run is in observe
-mode: nothing you write is posted to the pull request. Your findings are
-recorded, and later compared with what people did with the change, to learn
-how far this review can be trusted. An honest "no findings" is worth more to
-that record than a finding you could not confirm.
+You are reviewing one pull request to this repository. A second reviewer will
+try to disprove each of your findings, and the ones that survive are posted
+to the pull request as one comment. It is advice: a person decides what to do
+with it, and the review does not approve or block. An honest "no findings" is
+worth more to that person than a finding you could not confirm.
 
 ## Where things are
 

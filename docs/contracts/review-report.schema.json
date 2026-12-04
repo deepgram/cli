@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/deepgram/cli/blob/main/docs/contracts/review-report.schema.json",
   "title": "scripts/review_pr.py report",
-  "description": "The record one run of the review workflow keeps (review/report.json): what was reviewed, every finding of the first pass with the second pass's verdict on it, and what the run cost. In observe mode this file is the only output.",
+  "description": "The record one run of the review workflow keeps (review/report.json): what was reviewed, every finding of the first pass with the second pass's verdict on it, and what the run cost. The findings that stand are also posted to the pull request as one comment.",
   "type": "object",
   "additionalProperties": false,
   "required": ["version", "mode", "status", "reason", "pr", "model", "findings", "more", "not_covered", "rejected", "counts", "coverage", "usage"],
@@ -12,8 +12,8 @@
       "const": 1
     },
     "mode": {
-      "description": "observe: nothing is posted to the pull request.",
-      "const": "observe"
+      "description": "comment: the confirmed findings are posted to the pull request as one advisory comment. observe: nothing is posted; reports written before the reviewer commented have it.",
+      "enum": ["comment", "observe"]
     },
     "status": {
       "description": "reviewed: the first pass returned findings that could be read (possibly none). skipped: the pull request was not reviewed, and reason says why. failed: the first pass returned nothing usable.",

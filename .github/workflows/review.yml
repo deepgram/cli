@@ -1,16 +1,21 @@
 name: Review
 
-# An AI review of a pull request against REVIEW.md, in observe mode.
+# An AI review of a pull request against REVIEW.md. It is advice.
 #
-# Observe mode posts nothing: no comment, no review, no label, and no status
-# beyond this run's own. Two model passes read the change. The first finds
-# problems against the rubric; the second, with a fresh context, tries to
-# disprove each finding. What they return is kept in the run's
-# `review/report.json` artifact, to be compared with what people did with the
-# pull request before the reviewer is given a voice.
+# Two model passes read the change. The first finds problems against the
+# rubric; the second, with a fresh context, tries to disprove each finding.
+# The findings the second pass confirmed are posted to the pull request as
+# one comment, which a later run replaces. Everything the passes returned is
+# kept in the run's `review/report.json` artifact. The review does not
+# approve, request changes, label or set a status beyond this run's own, and
+# it is not a required check.
 #
 # What the design holds to:
 #
+# * The job that runs the models cannot write to the repository, and the job
+#   that can write runs no model. `review` reads; `comment` holds a token
+#   that can comment on pull requests, checks out nothing, and posts the text
+#   `review` handed it.
 # * The rules come from the base branch. REVIEW.md, AGENTS.md, the prompts and
 #   scripts/review_pr.py are checked out at the base commit, so a pull request
 #   cannot rewrite the brief of its own review. This file is the exception: on
@@ -19,8 +24,8 @@ name: Review
 #   data, without symbolic links, and the agents can only read and search.
 #   Their file tools are held to the workspace, and they are given no shell,
 #   no network tool and no GitHub tool.
-# * The job can read the repository and nothing else. It holds the Anthropic
-#   API key, so it never runs for a pull request from a fork.
+# * The `review` job holds the Anthropic API key, so it never runs for a pull
+#   request from a fork.
 # * A failure of the model is not a failure of the pull request. Both model
 #   steps may fail without failing the job; the report records what happened.
 #   This check is not part of "All checks" in test.yml and must not be.
@@ -56,7 +61,7 @@ concurrency:
 
 jobs:
   review:
-    name: Review (observe)
+    name: Review
     # The same conditions are checked again by `review_pr.py prepare`, which
     # is the one place a manual run is checked. This copy only saves starting
     # a runner for a pull request that will be skipped.
@@ -73,6 +78,8 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+    outputs:
+      comment: ${{ steps.report.outputs.comment }}
     env:
       PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr }}
       # The model the replay in tests/review/ was run on. Set the repository
@@ -204,8 +211,10 @@ jobs:
           REVIEW_OUTPUT: ${{ steps.verify.outputs.structured_output }}
         run: python scripts/review_pr.py verdicts
 
-      # The summary holds counts only. The findings are in the artifact.
+      # The summary holds counts only. The findings are in the artifact, and
+      # the ones that stand are handed to the `comment` job.
       - name: Write the report
+        id: report
         if: steps.prepare.outcome == 'success'
         env:
           FIND_OUTCOME: ${{ steps.find.outcome }}
@@ -222,3 +231,39 @@ jobs:
           path: review/report.json
           if-no-files-found: error
           retention-days: 90
+
+  # The one place with a token that can write. It runs no model, no action
+  # and no code from the repository: it sends the text the `review` job
+  # prepared, as the body of one comment, replacing the comment of an earlier
+  # run. It does not run when there was no review to post.
+  comment:
+    name: Post the review
+    needs: review
+    if: needs.review.outputs.comment != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    steps:
+      # `shell: bash` so that a failed listing stops the step: without it
+      # the pipeline's status is `tail`'s, and a second comment would be posted.
+      - name: Post or replace the comment
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr }}
+          COMMENT: ${{ needs.review.outputs.comment }}
+        run: |
+          case "$PR_NUMBER" in
+            ''|*[!0-9]*) echo "::error::Not a pull request number: $PR_NUMBER"; exit 1 ;;
+          esac
+          previous="$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" --paginate \
+            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- dg-review -->"))) | .id' \
+            | tail -n 1)"
+          if [ -n "$previous" ]; then
+            printf '%s' "$COMMENT" | gh api --method PATCH \
+              "repos/$GITHUB_REPOSITORY/issues/comments/$previous" --input - > /dev/null
+          else
+            printf '%s' "$COMMENT" | gh api --method POST \
+              "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" --input - > /dev/null
+          fi
