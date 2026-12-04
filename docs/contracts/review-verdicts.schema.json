@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/deepgram/cli/blob/main/docs/contracts/review-verdicts.schema.json",
+  "title": "What the verifying reviewer returns",
+  "description": "The output asked of the second review pass (.github/prompts/review-verify.md): one verdict for each finding of the first pass.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["verdicts"],
+  "properties": {
+    "verdicts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "verdict", "introduced_by_pr", "reason"],
+        "properties": {
+          "id": {
+            "description": "The id of the finding in review/findings.json, such as F1.",
+            "type": "string"
+          },
+          "verdict": {
+            "enum": ["confirmed", "refuted", "unclear"]
+          },
+          "introduced_by_pr": {
+            "description": "True when this pull request added or changed the lines the finding is about.",
+            "type": "boolean"
+          },
+          "reason": {
+            "description": "What was checked and where. For unclear, what is missing.",
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

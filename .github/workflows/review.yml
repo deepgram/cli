@@ -1,0 +1,269 @@
+name: Review
+
+# An AI review of a pull request against REVIEW.md. It is advice.
+#
+# Two model passes read the change. The first finds problems against the
+# rubric; the second, with a fresh context, tries to disprove each finding.
+# The findings the second pass confirmed are posted to the pull request as
+# one comment, which a later run replaces. Everything the passes returned is
+# kept in the run's `review/report.json` artifact. The review does not
+# approve, request changes, label or set a status beyond this run's own, and
+# it is not a required check.
+#
+# What the design holds to:
+#
+# * The job that runs the models cannot write to the repository, and the job
+#   that can write runs no model. `review` reads; `comment` holds a token
+#   that can comment on pull requests, checks out nothing, and posts the text
+#   `review` handed it.
+# * The rules come from the base branch. REVIEW.md, AGENTS.md, the prompts and
+#   scripts/review_pr.py are checked out at the base commit, so a pull request
+#   cannot rewrite the brief of its own review. This file is the exception: on
+#   a `pull_request` event GitHub runs the workflow as the pull request has it.
+# * Nothing from the pull request is run. Its files are written to `pr/` as
+#   data, without symbolic links, and the agents can only read and search.
+#   Their file tools are held to the workspace, and they are given no shell,
+#   no network tool and no GitHub tool.
+# * The `review` job holds the Anthropic API key, so it never runs for a pull
+#   request from a fork.
+# * A failure of the model is not a failure of the pull request. Both model
+#   steps may fail without failing the job; the report records what happened.
+#   This check is not part of "All checks" in test.yml and must not be.
+# * No pull request is too large to review, and a review is never passed off
+#   as whole when it was partial. There is no limit on changed lines or on the
+#   number of turns a pass may take. The report says how many of the changed
+#   lines the first pass read, counted from its file-read calls. The timeouts
+#   below are there to stop a run that has hung; a pass that reaches one is
+#   recorded as failed.
+#
+# Pull requests opened by bots, drafts and release PRs are skipped. To review
+# any pull request from a branch of this repository by hand, run this workflow
+# from the Actions tab with its number.
+#
+# The report can be downloaded by anyone who can see the run, which on a
+# public repository is anyone signed in to GitHub.
+
+on:
+  pull_request:
+    types: [opened, ready_for_review, reopened]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Number of the pull request to review
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: review-${{ github.event.pull_request.number || inputs.pr }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    name: Review
+    # The same conditions are checked again by `review_pr.py prepare`, which
+    # is the one place a manual run is checked. This copy only saves starting
+    # a runner for a pull request that will be skipped.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (
+        github.event.pull_request.draft == false &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.pull_request.user.type != 'Bot' &&
+        !startsWith(github.event.pull_request.head.ref, 'release-please--')
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      comment: ${{ steps.report.outputs.comment }}
+    env:
+      PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr }}
+      # The model the replay in tests/review/ was run on. Set the repository
+      # variable REVIEW_MODEL to try another.
+      REVIEW_MODEL: ${{ vars.REVIEW_MODEL || 'claude-fable-5-2' }}
+      # File reads outside the workspace are refused, whatever else is
+      # allowed, and instruction files inside pr/ are never loaded as rules.
+      REVIEW_SETTINGS: >-
+        {"permissions":{"blockReadsOutsideWorkingDirectories":true},"claudeMdExcludes":["**/pr/**"]}
+
+    steps:
+      # The base commit, and only the parts of it the review needs: the files
+      # at the root (REVIEW.md, AGENTS.md, CONTRIBUTING.md, pyproject.toml,
+      # uv.lock) and the three directories named. The base branch's source is
+      # left out so the agents cannot mistake it for the pull request's.
+      # History is fetched in full because the diff is taken from the merge
+      # base. No token is left in .git/config for an agent to read.
+      - name: Check out the base branch's rules and tooling
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+          sparse-checkout: |
+            .github/prompts
+            docs/contracts
+            scripts
+
+      # True from the first pull request after this workflow reaches the base
+      # branch. On the pull request that adds the reviewer there is nothing
+      # to review with yet.
+      - name: Check the base branch has a reviewer
+        id: base
+        run: |
+          if [ -f scripts/review_pr.py ] && [ -f .github/prompts/review-find.md ] \
+            && [ -f .github/prompts/review-verify.md ] && [ -f REVIEW.md ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::The base commit has no review script, prompts or rubric, so this pull request is not reviewed."
+          fi
+
+      - name: Set up Python
+        if: steps.base.outputs.ready == 'true'
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+
+      # Writes review/ (the description, the diff, the list of files) and pr/
+      # (the files at the head commit), or decides not to review and says why.
+      - name: Prepare the review
+        id: prepare
+        if: steps.base.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          case "$PR_NUMBER" in
+            ''|*[!0-9]*) echo "::error::Not a pull request number: $PR_NUMBER"; exit 1 ;;
+          esac
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" > "$RUNNER_TEMP/pr.json"
+          python scripts/review_pr.py prepare --pr-json "$RUNNER_TEMP/pr.json"
+
+      - name: Install uv
+        if: steps.prepare.outputs.run == 'true'
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2  # v10.3.3
+
+      # Third-party packages for the agents to read, so a claim about a
+      # library is checked against the library. They come from the base
+      # branch's lockfile: installing from the pull request's could build, and
+      # so run, a package the pull request chose. --frozen, not --locked,
+      # because the workspace members' pyproject files are not checked out.
+      # uv writes a .gitignore that hides the directory from search.
+      - name: Install the base branch's dependencies, to be read
+        if: steps.prepare.outputs.run == 'true'
+        env:
+          UV_PROJECT_ENVIRONMENT: deps
+        run: |
+          uv sync --frozen --no-install-workspace --no-dev --all-packages
+          rm -f deps/.gitignore
+
+      - name: Find
+        id: find
+        if: steps.prepare.outputs.run == 'true'
+        continue-on-error: true
+        timeout-minutes: 90
+        uses: anthropics/claude-code-action@f3b070c88125d33dbae5653df5f143101d4ea9dc  # v1
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          github_token: ${{ github.token }}
+          prompt: Follow the instructions in .github/prompts/review-find.md.
+          settings: ${{ env.REVIEW_SETTINGS }}
+          claude_args: |
+            --model ${{ env.REVIEW_MODEL }}
+            --permission-mode default
+            --tools "Read,Grep,Glob"
+            --disallowedTools "mcp__*"
+            --json-schema '${{ steps.prepare.outputs.find_schema }}'
+
+      # The model's answer reaches the script through the environment, never
+      # through the text of a command.
+      - name: Record the findings
+        id: findings
+        if: steps.prepare.outputs.run == 'true'
+        env:
+          REVIEW_OUTPUT: ${{ steps.find.outputs.structured_output }}
+        run: python scripts/review_pr.py findings
+
+      - name: Verify
+        id: verify
+        if: steps.findings.outputs.verify == 'true'
+        continue-on-error: true
+        timeout-minutes: 90
+        uses: anthropics/claude-code-action@f3b070c88125d33dbae5653df5f143101d4ea9dc  # v1
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          github_token: ${{ github.token }}
+          prompt: Follow the instructions in .github/prompts/review-verify.md.
+          settings: ${{ env.REVIEW_SETTINGS }}
+          claude_args: |
+            --model ${{ env.REVIEW_MODEL }}
+            --permission-mode default
+            --tools "Read,Grep,Glob"
+            --disallowedTools "mcp__*"
+            --json-schema '${{ steps.prepare.outputs.verify_schema }}'
+
+      - name: Record the verdicts
+        if: steps.findings.outputs.verify == 'true'
+        env:
+          REVIEW_OUTPUT: ${{ steps.verify.outputs.structured_output }}
+        run: python scripts/review_pr.py verdicts
+
+      # The summary holds counts only. The findings are in the artifact, and
+      # the ones that stand are handed to the `comment` job.
+      - name: Write the report
+        id: report
+        if: steps.prepare.outcome == 'success'
+        env:
+          FIND_OUTCOME: ${{ steps.find.outcome }}
+          VERIFY_OUTCOME: ${{ steps.verify.outcome }}
+          FIND_LOG: ${{ steps.find.outputs.execution_file }}
+          VERIFY_LOG: ${{ steps.verify.outputs.execution_file }}
+        run: python scripts/review_pr.py report >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the report
+        if: steps.prepare.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: review-pr-${{ env.PR_NUMBER }}
+          path: review/report.json
+          if-no-files-found: error
+          retention-days: 90
+
+  # The one place with a token that can write. It runs no model, no action
+  # and no code from the repository: it sends the text the `review` job
+  # prepared, as the body of one comment, replacing the comment of an earlier
+  # run. It does not run when there was no review to post.
+  comment:
+    name: Post the review
+    needs: review
+    if: needs.review.outputs.comment != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    steps:
+      # `shell: bash` so that a failed listing stops the step: without it
+      # the pipeline's status is `tail`'s, and a second comment would be posted.
+      - name: Post or replace the comment
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr }}
+          COMMENT: ${{ needs.review.outputs.comment }}
+        run: |
+          case "$PR_NUMBER" in
+            ''|*[!0-9]*) echo "::error::Not a pull request number: $PR_NUMBER"; exit 1 ;;
+          esac
+          previous="$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" --paginate \
+            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- dg-review -->"))) | .id' \
+            | tail -n 1)"
+          if [ -n "$previous" ]; then
+            printf '%s' "$COMMENT" | gh api --method PATCH \
+              "repos/$GITHUB_REPOSITORY/issues/comments/$previous" --input - > /dev/null
+          else
+            printf '%s' "$COMMENT" | gh api --method POST \
+              "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" --input - > /dev/null
+          fi

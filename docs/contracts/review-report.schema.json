@@ -1,0 +1,208 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/deepgram/cli/blob/main/docs/contracts/review-report.schema.json",
+  "title": "scripts/review_pr.py report",
+  "description": "The record one run of the review workflow keeps (review/report.json): what was reviewed, every finding of the first pass with the second pass's verdict on it, and what the run cost. The findings that stand are also posted to the pull request as one comment.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "mode", "status", "reason", "pr", "model", "findings", "more", "not_covered", "rejected", "counts", "coverage", "usage"],
+  "properties": {
+    "version": {
+      "description": "The format version. A change that removes or renames a field raises it.",
+      "const": 1
+    },
+    "mode": {
+      "description": "comment: the confirmed findings are posted to the pull request as one advisory comment. observe: nothing is posted; reports written before the reviewer commented have it.",
+      "enum": ["comment", "observe"]
+    },
+    "status": {
+      "description": "reviewed: the first pass returned findings that could be read (possibly none). skipped: the pull request was not reviewed, and reason says why. failed: the first pass returned nothing usable.",
+      "enum": ["reviewed", "skipped", "failed"]
+    },
+    "reason": {
+      "description": "Why the status is skipped or failed.",
+      "type": ["string", "null"]
+    },
+    "pr": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["number", "base", "head", "merge_base", "changed_lines", "files", "generated", "not_exported"],
+      "properties": {
+        "number": { "type": ["integer", "null"] },
+        "base": { "description": "Commit the rules were read from.", "type": "string" },
+        "head": { "description": "Commit that was reviewed.", "type": "string" },
+        "merge_base": { "type": ["string", "null"] },
+        "changed_lines": {
+          "description": "Lines added plus lines deleted, outside generated and binary files.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "files": { "description": "Changed files, generated ones included.", "type": "integer", "minimum": 0 },
+        "generated": {
+          "description": "Changed files left out of the diff because REVIEW.md lists them as generated.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "not_exported": {
+          "description": "Symbolic links and submodules at the head commit. They are not written to pr/.",
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "model": { "type": ["string", "null"] },
+    "findings": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/finding" }
+    },
+    "more": {
+      "description": "Findings the first pass said it left out, plus any it returned beyond ten.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "not_covered": {
+      "description": "Changed files the first pass said it did not read in full. Its own account; `coverage` is the measurement.",
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "rejected": {
+      "description": "Entries from either pass that could not be read as a finding or a verdict, and why.",
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["found", "confirmed", "refuted", "unclear", "unverified", "standing"],
+      "properties": {
+        "found": { "type": "integer", "minimum": 0 },
+        "confirmed": { "type": "integer", "minimum": 0 },
+        "refuted": { "type": "integer", "minimum": 0 },
+        "unclear": { "type": "integer", "minimum": 0 },
+        "unverified": { "type": "integer", "minimum": 0 },
+        "standing": {
+          "description": "Confirmed findings with nothing wrong in their form, by severity. These are what comment mode would post.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["blocker", "should-fix", "note", "pre-existing"],
+          "properties": {
+            "blocker": { "type": "integer", "minimum": 0 },
+            "should-fix": { "type": "integer", "minimum": 0 },
+            "note": { "type": "integer", "minimum": 0 },
+            "pre-existing": { "type": "integer", "minimum": 0 }
+          }
+        }
+      }
+    },
+    "coverage": {
+      "description": "How much of the change the first pass read, measured from its file-read calls and not from what it says. Reading a line is not understanding it: this shows that a review was not partial, not that it was right.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["measured", "changed_lines", "seen", "added_lines", "in_context", "files", "not_opened", "partly_read", "complete", "compactions"],
+      "properties": {
+        "measured": {
+          "description": "False when the run kept no log of tool calls. The numbers that depend on it are then null.",
+          "type": "boolean"
+        },
+        "changed_lines": {
+          "description": "Added and deleted lines in the diff the agents were given.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "seen": {
+          "description": "Changed lines the first pass read at least once, in the diff or in the file.",
+          "type": ["integer", "null"]
+        },
+        "added_lines": {
+          "description": "Added lines in files that were written to pr/.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "in_context": {
+          "description": "Added lines the first pass read in the file under pr/, with the code around them.",
+          "type": ["integer", "null"]
+        },
+        "files": {
+          "description": "Files written to pr/ that have at least one added line.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "not_opened": {
+          "description": "Files with added lines, none of which was read in the file.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "partly_read": {
+          "description": "Files with added lines, only some of which were read in the file.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "complete": {
+          "description": "True when every changed line was seen and every added line was read in its file.",
+          "type": ["boolean", "null"]
+        },
+        "compactions": {
+          "description": "Times the first pass ran out of room and its context was replaced by a summary. Above 0, part of what it read was no longer in front of it when it answered.",
+          "type": ["integer", "null"]
+        }
+      }
+    },
+    "usage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["find", "verify"],
+      "properties": {
+        "find": { "$ref": "#/$defs/pass" },
+        "verify": { "$ref": "#/$defs/pass" }
+      }
+    }
+  },
+  "$defs": {
+    "finding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "rule", "severity", "file", "line", "claim", "evidence", "suggestion", "confidence", "problems", "verdict", "introduced_by_pr", "verdict_reason"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^F[0-9]+$" },
+        "rule": { "type": "string" },
+        "severity": { "enum": ["blocker", "should-fix", "note", "pre-existing"] },
+        "file": { "type": "string" },
+        "line": { "type": "integer" },
+        "claim": { "type": "string" },
+        "evidence": { "type": "string" },
+        "suggestion": { "type": "string" },
+        "confidence": { "enum": ["high", "medium", "low"] },
+        "problems": {
+          "description": "What is wrong with the finding's form: a rule REVIEW.md does not define, a file or line that is not in the pull request, low confidence on a finding that is not a blocker.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "verdict": {
+          "description": "unverified: the second pass did not run or gave no verdict for this finding.",
+          "enum": ["confirmed", "refuted", "unclear", "unverified"]
+        },
+        "introduced_by_pr": { "type": ["boolean", "null"] },
+        "verdict_reason": { "type": ["string", "null"] }
+      }
+    },
+    "pass": {
+      "description": "One model pass. Null fields were not reported.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["outcome", "cost_usd", "turns", "seconds", "denials"],
+      "properties": {
+        "outcome": {
+          "description": "The workflow step's outcome, or not-run.",
+          "type": "string"
+        },
+        "cost_usd": { "type": ["number", "null"] },
+        "turns": { "type": ["integer", "null"] },
+        "seconds": { "type": ["number", "null"] },
+        "denials": {
+          "description": "Tool calls the permission settings refused.",
+          "type": ["integer", "null"]
+        }
+      }
+    }
+  }
+}

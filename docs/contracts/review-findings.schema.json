@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/deepgram/cli/blob/main/docs/contracts/review-findings.schema.json",
+  "title": "What the finding reviewer returns",
+  "description": "The output asked of the first review pass (.github/prompts/review-find.md). scripts/review_pr.py hands this schema to the model and checks the answer again itself, including what a schema cannot say: that a rule is one REVIEW.md defines and that a file and line exist in the pull request.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["findings", "more", "not_covered"],
+  "properties": {
+    "findings": {
+      "description": "At most ten, most severe first. An empty list is a complete review.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["rule", "severity", "file", "line", "claim", "evidence", "suggestion", "confidence"],
+        "properties": {
+          "rule": {
+            "description": "A rule ID from REVIEW.md, such as CLI-2.",
+            "type": "string"
+          },
+          "severity": {
+            "enum": ["blocker", "should-fix", "note", "pre-existing"]
+          },
+          "file": {
+            "description": "Path from the repository root.",
+            "type": "string"
+          },
+          "line": {
+            "description": "Line in the file at the head commit.",
+            "type": "integer"
+          },
+          "claim": {
+            "description": "What is wrong, in one sentence.",
+            "type": "string"
+          },
+          "evidence": {
+            "description": "The input or state that triggers it and what goes wrong, or the text of the rule broken.",
+            "type": "string"
+          },
+          "suggestion": {
+            "description": "What to do about it. Empty when there is nothing specific to suggest.",
+            "type": "string"
+          },
+          "confidence": {
+            "enum": ["high", "medium", "low"]
+          }
+        }
+      }
+    },
+    "more": {
+      "description": "How many further findings the limit of ten left out.",
+      "type": "integer"
+    },
+    "not_covered": {
+      "description": "Changed files the reviewer did not read in full.",
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  }
+}
