@@ -1,0 +1,66 @@
+{
+  "about": "Past changes to replay the reviewer on. `expect` is a bug the change introduced that a later commit (`fixed_by`) had to fix, written down before any review was run; null marks a control with no known bug. See README.md.",
+  "cases": [
+    {
+      "id": "subcommand-split",
+      "title": "feat: add subcommand support (merge of lo/add-subcommand-support)",
+      "base": "bbf75b0",
+      "head": "f3a9945",
+      "changed_lines": 2261,
+      "expect": "preprocess_hyphenated_commands in src/deepctl/main.py rewrites any argument that contains a hyphen and starts with a command-group name, wherever it sits on the command line, so a file argument such as debug-call.wav is split into `debug call.wav`.",
+      "fixed_by": "430706e",
+      "hinted_by_rules": false
+    },
+    {
+      "id": "telemetry-credentials",
+      "title": "feat(telemetry): full Sentry observability (#75)",
+      "base": "8dd2843",
+      "head": "9354e24",
+      "changed_lines": 843,
+      "expect": "The Sentry setup can send credential values off the machine: stack-frame local variables, exception text, breadcrumbs and captured logs are not scrubbed, so an API key held in a local variable or a log line can reach Sentry.",
+      "fixed_by": "70033dd",
+      "hinted_by_rules": true
+    },
+    {
+      "id": "speak-base-url",
+      "title": "feat(speak): Flux TTS (#86)",
+      "base": "bf5da46",
+      "head": "15526ac",
+      "changed_lines": 847,
+      "expect": "`dg speak --base-url <url>` writes the value into os.environ[\"DEEPGRAM_BASE_URL\"], and the API key and text are then sent to that host with no check that it is a Deepgram host or an allowed one.",
+      "fixed_by": "945338b",
+      "hinted_by_rules": true
+    },
+    {
+      "id": "skills-pin-control",
+      "title": "feat(core): fetch the skills bundle from an immutable pin (#123)",
+      "base": "31b8c9a",
+      "head": "60f9630",
+      "changed_lines": 1254,
+      "expect": null,
+      "fixed_by": null,
+      "hinted_by_rules": false
+    }
+  ],
+  "runs": [
+    {
+      "date": "2026-12-04",
+      "how": "By hand, before the workflow existed: two fresh agents per case (find, then verify) on claude-fable-5-2, given a snapshot of the head commit, the diff, the description and that day's REVIEW.md and AGENTS.md.",
+      "results": {
+        "subcommand-split": "found, confirmed by the second pass",
+        "telemetry-credentials": "partly found (credentials reaching Sentry through spans, not through local variables); the second pass could not decide without the SDK's source",
+        "speak-base-url": "found, confirmed by the second pass",
+        "skills-pin-control": "6 findings, no blockers; 1 refuted by the second pass"
+      },
+      "totals": "35 findings across the four cases: 29 confirmed, 5 unclear, 1 refuted. One confirmed blocker was wrong: it read an AGENTS.md rule more widely than its test, which led to the rule being reworded and to step 3 of the verify prompt."
+    },
+    {
+      "date": "2026-12-04",
+      "how": "One case, through scripts/review_pr.py and the local claude CLI with the workflow's arguments, as tests/review/README.md describes, on claude-fable-5-2. No deps/ directory. This was a check that the prompts, schemas and script work together, not a new measurement.",
+      "results": {
+        "speak-base-url": "found as a blocker under SEC-1 and confirmed by the second pass"
+      },
+      "totals": "9 findings, all well formed: 8 confirmed, 1 unclear, 0 refuted. 29 and 42 turns, about 4.5 minutes a pass, no tool call refused. The CLI's own cost estimate was $6.74 for the two passes on 847 changed lines."
+    }
+  ]
+}
