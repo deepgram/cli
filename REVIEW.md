@@ -18,8 +18,9 @@ enforces each guarantee; read it first.
 
 1. Read the PR description and any linked issue. The review is against what
    the change set out to do.
-2. Read the whole diff. If it is too large to read in full, say which files
-   you covered and which you did not.
+2. Read the whole diff, and every file it changes. No change is too large
+   for that: a large one takes more reading. If something kept you from part
+   of it, say which files you did not cover.
 3. Check whether the PR changes any check: a test, a golden file,
    `tests/unit/dependency_allowlist.txt`, `bench/gates.json`, a workflow. If
    it does, review that change first (rule `TEST-2`).
@@ -85,7 +86,7 @@ goes deeper than `CLI-1`.
 
 | Rule | Look for | Default severity |
 |---|---|---|
-| `SCOPE-1` | More than one purpose in one PR, or a diff too large to review with confidence: as a guide, over 800 changed lines outside lockfiles and generated files. Ask for a split and say what you could not cover. | note |
+| `SCOPE-1` | More than one purpose in one PR: changes that could be merged, released or reverted apart. Name the purposes. The size of a change is not a finding. | note |
 
 ## What not to raise
 

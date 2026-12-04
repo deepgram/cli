@@ -142,7 +142,7 @@ not read a wider rule into it.
 - **Commits:** Conventional Commits. release-please builds the changelog and
   picks the version bump from them, so `feat` versus `fix` is a decision, not
   a label.
-- **Pull requests:** one purpose each, small enough to read in one sitting.
+- **Pull requests:** one purpose each. There is no limit on size.
 
 ## Where your authority ends
 
