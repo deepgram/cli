@@ -16,6 +16,10 @@ class ListenResult(BaseResult):
 
     # What was requested
     model: str = ""
+    # The model that served a Flux stream, as the server resolved it: a name
+    # with no version becomes a versioned one. None (and left out of the
+    # output) when the server didn't report it, and for every other model.
+    served_model: str | None = None
     language: str = ""
     diarized: bool = False
 

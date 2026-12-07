@@ -185,6 +185,25 @@ def _root_full_output() -> bool:
     return bool(ctx is not None and ctx.meta.get(FULL_OUTPUT_META))
 
 
+def _served_model(info: Any) -> str | None:
+    """The resolved model name in a Flux ``model_info`` value, or None.
+
+    The server sends a list holding one ``{uuid, name}`` entry, and leaves
+    the field out when it has nothing to report. The name is server text
+    bound for a terminal and for the result, so a character that isn't
+    printable (a newline, ESC) is replaced.
+    """
+    if not isinstance(info, list):
+        return None
+    for entry in info:
+        name = entry.get("name") if isinstance(entry, dict) else None
+        if isinstance(name, str):
+            cleaned = "".join(ch if ch.isprintable() else "?" for ch in name).strip()
+            if cleaned:
+                return cleaned
+    return None
+
+
 def _live_engine() -> Any:
     """The live engine module, imported on first use (it loads asyncio)."""
     from . import live
@@ -1259,6 +1278,7 @@ class ListenCommand(BaseCommand):
                 interim=interim,
                 caption_writer=caption_writer,
                 v2_state=v2_state,
+                requested_model=model,
             )
 
         try:
@@ -1446,6 +1466,7 @@ class ListenCommand(BaseCommand):
                 interim=interim,
                 caption_writer=caption_writer,
                 v2_state=v2_state,
+                requested_model=model,
             )
 
         outcome = await live.run_session(
@@ -1634,6 +1655,7 @@ class ListenCommand(BaseCommand):
             source=source,
             mode="live",
             model=model,
+            served_model=(v2_state or {}).get("served_model"),
             language=language,
             diarized=diarize,
             transcript=transcript,
@@ -1753,13 +1775,16 @@ class ListenCommand(BaseCommand):
         interim: bool,
         caption_writer: StreamingCaptionWriter | None = None,
         v2_state: dict[str, Any] | None = None,
+        requested_model: str = "",
     ) -> None:
         """Parse one WebSocket message and print/accumulate the transcript.
 
-        Handles both v1 (`Results`) and Flux/v2 (`TurnInfo`) message shapes;
-        other control frames (Connected, Metadata, …) are ignored. Flux turns
-        are stateful, so v2 callers must pass a ``v2_state`` dict (see
-        ``_new_v2_state``) and call ``_flush_v2`` once the stream closes.
+        Handles both v1 (`Results`) and Flux/v2 (`TurnInfo`) message shapes,
+        and reads the served model from Flux's ``Connected`` frame; other
+        control frames (Metadata, …) are ignored. Flux turns are stateful, so
+        v2 callers must pass a ``v2_state`` dict (see ``_new_v2_state``) and
+        call ``_flush_v2`` once the stream closes. ``requested_model`` is the
+        ``--model`` value, compared with the one the server reports.
         """
         try:
             data = json.loads(raw_msg)
@@ -1776,6 +1801,11 @@ class ListenCommand(BaseCommand):
                     interim=interim,
                     caption_writer=caption_writer,
                 )
+            return
+
+        if msg_type == "Connected":
+            if v2_state is not None:
+                self._handle_v2_connected(data, v2_state, requested_model)
             return
 
         # Flux STT (v2) fatal errors arrive as a control frame (type "Error").
@@ -1848,8 +1878,40 @@ class ListenCommand(BaseCommand):
 
     @staticmethod
     def _new_v2_state() -> dict[str, Any]:
-        """Per-stream state for Flux (v2) turn tracking. See ``_handle_v2_turn``."""
-        return {"turns": {}, "order": []}
+        """Per-stream state for Flux (v2): turn tracking (see
+        ``_handle_v2_turn``) and the model the server said served the stream."""
+        return {"turns": {}, "order": [], "served_model": None}
+
+    def _handle_v2_connected(
+        self,
+        data: dict[str, Any],
+        v2_state: dict[str, Any],
+        requested_model: str,
+    ) -> None:
+        """Record the model a Flux ``Connected`` frame names, and say so on
+        stderr when it isn't the name that was asked for.
+
+        A model name with no version resolves to a versioned one
+        (``flux-general-en`` to ``flux-general-en-v1.0``), and which version
+        that is changes over time. ``model_info`` is optional: when the
+        server leaves it out, nothing is recorded and nothing is printed.
+        """
+        served = _served_model(data.get("model_info"))
+        if served is None or v2_state.get("served_model") is not None:
+            return
+        v2_state["served_model"] = served
+        if requested_model and served != requested_model:
+            try:
+                print_info(
+                    msg.N_LISTEN_SERVED_MODEL.format(
+                        served=escape(served), requested=escape(requested_model)
+                    ),
+                    stderr=True,
+                )
+            except OSError:
+                # As for a transcript line under a machine format: a failing
+                # stderr doesn't end the stream.
+                pass
 
     def _handle_v2_turn(
         self,
