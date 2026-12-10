@@ -30,6 +30,8 @@ help: ## Show this help message
 	@echo "🧪 \033[1mTesting:\033[0m"
 	@echo "  \033[36mtest\033[0m                 Run tests (development)"
 	@echo "  \033[36mcheck\033[0m                Quick quality check (no tests)"
+	@echo "  \033[36mverify\033[0m               Everything CI's lint, lockstep and test jobs check"
+	@echo "  \033[36mverify-fast\033[0m          verify without the test suite"
 	@echo ""
 	@echo "🔧 \033[1mCode Quality:\033[0m"
 	@echo "  \033[36mformat\033[0m               Auto-format code"
@@ -80,6 +82,18 @@ dev: format lint-fix test ## Run full development cycle: format, fix lints, test
 
 check: format-check lint-check typecheck ## Quick quality check (no tests)
 	@echo "✅ Quick check complete!"
+
+# What CI's lint, lockstep and test jobs check, as findings: a file, a line, a
+# rule and the command that fixes it. ARGS passes options through, for example
+# `make verify ARGS="--json"` or `make verify ARGS="--only lint types"`.
+# See scripts/verify.py.
+# The recipes are silent (`@`): make would otherwise echo the command to
+# stdout, ahead of the JSON document.
+verify: ## Run every check CI's lint, lockstep and test jobs run
+	@uv run python scripts/verify.py $(ARGS)
+
+verify-fast: ## verify without the test suite
+	@uv run python scripts/verify.py --skip tests $(ARGS)
 
 # ===================================================================
 # TESTING
