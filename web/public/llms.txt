@@ -9,7 +9,7 @@
 
 ## Documentation
 
-- [CLI Docs](https://developers.deepgram.com/docs/cli): Full command reference, authentication guide, and examples
+- [CLI Docs](https://developers.deepgram.com/developer-tools/cli/getting-started): Full command reference, authentication guide, and examples
 - [API Reference](https://developers.deepgram.com/reference): Deepgram REST and WebSocket API
 - [GitHub Repository](https://github.com/deepgram/cli): Source code, issues, and releases
 

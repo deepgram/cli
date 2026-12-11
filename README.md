@@ -8,17 +8,20 @@
 ```sh
 Usage: dg [OPTIONS] COMMAND [ARGS]...
 
-████████████████
-██████████████████
-████████████████████
-█████████████████████
-███████      ████████
-███████       ███████
-             ████████
-      ███████████████
-    ████████████████
-  ████████████████
-████████████████
+▄███▄▄▄▄▄▄████████▄▄▄
+▀▀███████████▀▀▀▀█████▄▄
+    ███████        ▀█████
+     █████           ▀████▄
+     █████            █████▄
+     █████             █████
+     █████             █████
+     █████             █████
+     █████             █████
+     █████            █████▀
+     █████           ▄████▀
+    ███████        ▄█████
+▄▄▄██████████▄▄▄▄█████▀▀
+▀███▀▀▀▀▀▀████████▀▀▀
 
 deepctl — Official Deepgram CLI STT · TTS · Audio Intelligence
 ```
@@ -656,7 +659,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the contributor workflow.
 
 ## Links
 
-- [Documentation](https://developers.deepgram.com/docs/cli)
+- [Documentation](https://developers.deepgram.com/developer-tools/cli/getting-started)
 - [API Reference](https://developers.deepgram.com/reference)
 - [Discord](https://discord.gg/deepgram)
 - [Issues](https://github.com/deepgram/cli/issues)
