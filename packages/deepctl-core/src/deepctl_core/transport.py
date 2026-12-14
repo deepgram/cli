@@ -934,6 +934,7 @@ def _map_websocket(
     host: str | None = None,
     path: str | None = None,
     opening: bool = False,
+    timeout_s: float | None = None,
 ) -> TransportError | None:
     """A WebSocket open that failed: refused upgrade, network or timeout."""
     refused = _ws_status(exc)
@@ -946,10 +947,11 @@ def _map_websocket(
         return None
     where = _clean(host) if host else _host(exc)
     if any(isinstance(item, _timeout_types()) for item in _chain(exc)):
+        seconds = _seconds(timeout_s or WS_OPEN_TIMEOUT_S)
         return TransportError(
             "timeout",
-            {"host": where, "timeout_s": _seconds(WS_OPEN_TIMEOUT_S)},
-            {"host": where, "timeout_s": _seconds(WS_OPEN_TIMEOUT_S)},
+            {"host": where, "timeout_s": seconds},
+            {"host": where, "timeout_s": seconds},
         )
     if any(isinstance(item, OSError) for item in _chain(exc)):
         reason = _network_reason(exc)
@@ -979,16 +981,20 @@ def map_ws_open(
     *,
     host: str | None = None,
     path: str | None = None,
+    timeout_s: float | None = None,
 ) -> TransportError | None:
     """The coded error for a WebSocket open to ``host`` that raised ``exc``.
 
     A refused upgrade maps by its HTTP status through the REST table; DNS,
     connect and TLS failures map to ``network_unavailable``; an open that
-    timed out maps to ``timeout``.
+    timed out maps to ``timeout`` (``timeout_s``, by default
+    ``WS_OPEN_TIMEOUT_S``).
     """
     if isinstance(exc, TransportError):
         return exc
-    return _map_websocket(exc, secrets, host=host, path=path, opening=True)
+    return _map_websocket(
+        exc, secrets, host=host, path=path, opening=True, timeout_s=timeout_s
+    )
 
 
 def _seconds(value: float) -> int | float:

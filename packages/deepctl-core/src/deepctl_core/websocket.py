@@ -1,4 +1,4 @@
-"""Connections that never follow a redirect.
+"""Connections that never follow a redirect, and report a failed open.
 
 Every live socket the CLI opens (``dg listen`` streaming, ``dg speak`` with
 Flux) carries the API key in its upgrade request and then sends the user's
@@ -17,7 +17,10 @@ name it doesn't serve, a 401 for a bad key, a 5xx) maps through the same
 table to a coded :class:`~deepctl_core.transport.TransportError`, so every
 command that opens a socket here reports it alike: the status, the
 server's reason (made safe to print, the key scrubbed) and, under a
-machine format, an error document on stdout.
+machine format, an error document on stdout. An open that never got an
+answer maps the same way: DNS, a refused or reset connection and TLS to
+``network_unavailable``, no handshake within the open timeout to
+``timeout``.
 """
 
 from __future__ import annotations
@@ -46,22 +49,25 @@ def _secrets(headers: dict[str, str]) -> tuple[str, ...]:
     return ()
 
 
-def _as_refusal(
+def _coded(
     url: str,
     exc: BaseException,
     *,
     command: str,
     payload: str,
     secrets: tuple[str, ...] = (),
+    timeout_s: float | None = None,
 ) -> BaseException:
-    """The coded error for a handshake the server refused with an HTTP
-    status (``RedirectRefused`` for a 3xx), else ``exc`` itself."""
+    """The coded error for an open of ``url`` that raised ``exc``, else
+    ``exc`` itself.
+
+    A 3xx is ``RedirectRefused``; any other refused status maps by its
+    HTTP status; DNS, connect and TLS failures, and a handshake that took
+    longer than ``timeout_s``, map as they do for REST.
+    """
     from websockets.exceptions import InvalidStatus
 
-    if not isinstance(exc, InvalidStatus):
-        return exc
-    status = exc.response.status_code
-    if 300 <= status < 400:
+    if isinstance(exc, InvalidStatus) and 300 <= exc.response.status_code < 400:
         return redirect_refused(
             url,
             exc.response.headers.get("Location"),
@@ -73,7 +79,9 @@ def _as_refusal(
     from .transport import map_ws_open
 
     parts = urlsplit(url)
-    mapped = map_ws_open(exc, secrets, host=parts.hostname, path=parts.path)
+    mapped = map_ws_open(
+        exc, secrets, host=parts.hostname, path=parts.path, timeout_s=timeout_s
+    )
     return exc if mapped is None else mapped
 
 
@@ -89,17 +97,29 @@ async def open_async(
 
     Needs websockets 13.0 or later (its asyncio client); the sync variant
     works with anything the Deepgram SDK accepts. ``options`` go to
-    websockets' ``connect`` (``close_timeout``, ``compression`` and so on).
+    websockets' ``connect`` (``close_timeout``, ``compression`` and so on);
+    ``open_timeout`` defaults to ``transport.WS_OPEN_TIMEOUT_S``. A failed
+    open raises a coded ``TransportError`` (see ``_coded``).
 
     ``command`` and ``payload`` name the command and what it would have
     sent, for the error: "dg listen" and "audio", for example.
     """
     from websockets.asyncio.client import connect
 
+    from .transport import WS_OPEN_TIMEOUT_S
+
     secrets = _secrets(headers)
+    timeout_s = options.setdefault("open_timeout", WS_OPEN_TIMEOUT_S)
 
     def refuse(exc: BaseException) -> BaseException:
-        return _as_refusal(url, exc, command=command, payload=payload, secrets=secrets)
+        return _coded(
+            url,
+            exc,
+            command=command,
+            payload=payload,
+            secrets=secrets,
+            timeout_s=timeout_s,
+        )
 
     class _NoRedirect(connect):
         # websockets 13.1 and later call this on a failed handshake and
@@ -165,7 +185,7 @@ class _SyncOpen:
         self._ws: Any = None
 
     def _refuse(self, exc: BaseException) -> BaseException:
-        return _as_refusal(
+        return _coded(
             self._url,
             exc,
             command=self._command,

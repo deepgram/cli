@@ -1,16 +1,18 @@
-"""A WebSocket upgrade refused with a 400: what a person and a script see.
+"""A live WebSocket open that fails: what a person and a script see.
 
-A Flux model name the API doesn't serve is refused at the handshake. dg
-reports it once, with the server's reason and no "bug in dg" hint; under
-``-o json`` the error document is on stdout; the exit code is 1. Each case
-runs dg in a fresh interpreter against a loopback server that refuses the
-upgrade, so nothing leaves the machine.
+A Flux model name the API doesn't serve is refused at the handshake with
+a 400; a host that can't be reached never answers at all. Either way dg
+reports it once, with the reason and no "bug in dg" hint; under ``-o
+json`` the error document is on stdout; the exit code is 1. Each case
+runs dg in a fresh interpreter against loopback (a server that refuses
+the upgrade, or a closed port), so nothing leaves the machine.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+import socket
 import subprocess
 import sys
 import threading
@@ -109,14 +111,12 @@ LISTEN = (
 SPEAK = ("speak", "hello", "-m", "flux-alexis-en", "-f", "out.raw")
 
 
-def _dg(
-    home: Path, server: _Refusing, *args: str, **env: str
-) -> subprocess.CompletedProcess[bytes]:
+def _dg(home: Path, port: int, *args: str) -> subprocess.CompletedProcess[bytes]:
     return subprocess.run(
         [sys.executable, "-c", ENTRY, *args],
         input=b"\0" * 3200 if "listen" in args else b"",
         capture_output=True,
-        env=_env(home, DEEPGRAM_BASE_URL=f"http://127.0.0.1:{server.port}", **env),
+        env=_env(home, DEEPGRAM_BASE_URL=f"http://127.0.0.1:{port}"),
         timeout=60,
         cwd=home,
     )
@@ -130,14 +130,16 @@ def _error_lines(stderr: str) -> list[str]:
     return [
         line
         for line in stderr.splitlines()
-        if "rejected the request" in line or "Command failed" in line
+        if "rejected the request" in line
+        or "Couldn't reach" in line
+        or "Command failed" in line
     ]
 
 
 @pytest.mark.timeout(90)
 @pytest.mark.parametrize("command", [LISTEN, SPEAK], ids=["listen", "speak"])
 def test_json_puts_one_error_document_on_stdout(home, server, command):
-    proc = _dg(home, server, "-o", "json", *command)
+    proc = _dg(home, server.port, "-o", "json", *command)
     stdout, stderr = _text(proc)
 
     assert proc.returncode == 1, stderr
@@ -158,7 +160,7 @@ def test_json_puts_one_error_document_on_stdout(home, server, command):
 @pytest.mark.timeout(90)
 @pytest.mark.parametrize("command", [LISTEN, SPEAK], ids=["listen", "speak"])
 def test_text_mode_reports_once_with_the_reason(home, server, command):
-    proc = _dg(home, server, *command)
+    proc = _dg(home, server.port, *command)
     stdout, stderr = _text(proc)
 
     assert proc.returncode == 1, stderr
@@ -168,3 +170,45 @@ def test_text_mode_reports_once_with_the_reason(home, server, command):
     assert "bug in dg" not in stderr
     assert "Command failed" not in stdout + stderr
     assert FAKE_KEY not in stdout + stderr
+
+
+# ── A host that never answers ───────────────────────────────────────────
+
+REFUSED = "Couldn't reach 127.0.0.1: connection refused."
+
+
+@pytest.fixture
+def closed_port() -> int:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+@pytest.mark.timeout(90)
+@pytest.mark.parametrize("command", [LISTEN, SPEAK], ids=["listen", "speak"])
+def test_unreachable_host_json_is_network_unavailable(home, closed_port, command):
+    proc = _dg(home, closed_port, "-o", "json", *command)
+    stdout, stderr = _text(proc)
+
+    assert proc.returncode == 1, stderr
+    doc = json.loads(stdout)  # one document, nothing around it
+    assert doc["status"] == "error"
+    assert doc["code"] == "network_unavailable"
+    assert doc["error"] == REFUSED
+    assert doc["details"] == {"host": "127.0.0.1", "reason": "connection refused"}
+    assert _error_lines(stderr) == [f"ERROR: {REFUSED}"]
+    assert "bug in dg" not in stdout + stderr
+
+
+@pytest.mark.timeout(90)
+@pytest.mark.parametrize("command", [LISTEN, SPEAK], ids=["listen", "speak"])
+def test_unreachable_host_text_mode_reports_once(home, closed_port, command):
+    proc = _dg(home, closed_port, *command)
+    stdout, stderr = _text(proc)
+
+    assert proc.returncode == 1, stderr
+    errors = _error_lines(stderr)
+    assert len(errors) == 1, stderr
+    assert REFUSED in errors[0]
+    assert "bug in dg" not in stdout + stderr
+    assert "Command failed" not in stdout + stderr
