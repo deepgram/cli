@@ -157,13 +157,17 @@ def test_message_names_both_origins():
 
 
 @pytest.mark.parametrize("mode", ["async", "sync"])
-def test_other_statuses_are_not_rewritten(mode):
-    from websockets.exceptions import InvalidStatus
+def test_other_statuses_are_not_redirect_refusals(mode):
+    """A non-3xx refusal maps by its status (401 -> auth_invalid), never to
+    the redirect message, and nothing follows the Location it carries."""
+    from deepctl_core.transport import TransportError
 
     with _Servers(CROSS, status="401 Unauthorized") as servers:
         err = OPENERS[mode](servers.url)
 
-    assert isinstance(err, InvalidStatus)
+    assert isinstance(err, TransportError)
+    assert not isinstance(err, RedirectRefused)
+    assert err.code == "auth_invalid"
     assert servers.target.requests == []
 
 

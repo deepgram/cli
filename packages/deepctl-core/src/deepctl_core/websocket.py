@@ -11,6 +11,13 @@ helpers turn every 3xx into :class:`RedirectRefused` before a second
 connection is opened. REST calls through the shared client don't follow
 redirects either; :func:`deepctl_core.transport.for_status` maps their 3xx
 to the same :class:`RedirectRefused`.
+
+Any other status the server refuses the upgrade with (a 400 for a model
+name it doesn't serve, a 401 for a bad key, a 5xx) maps through the same
+table to a coded :class:`~deepctl_core.transport.TransportError`, so every
+command that opens a socket here reports it alike: the status, the
+server's reason (made safe to print, the key scrubbed) and, under a
+machine format, an error document on stdout.
 """
 
 from __future__ import annotations
@@ -29,20 +36,45 @@ __all__ = [
 ]
 
 
+def _secrets(headers: dict[str, str]) -> tuple[str, ...]:
+    """The credential in ``Authorization`` (``Token <key>``, ``Bearer
+    <jwt>``), for scrubbing from what the server says back."""
+    for name, value in headers.items():
+        if name.lower() == "authorization":
+            credential = value.split(None, 1)[-1].strip() if value else ""
+            return (credential,) if credential else ()
+    return ()
+
+
 def _as_refusal(
-    url: str, exc: BaseException, *, command: str, payload: str
+    url: str,
+    exc: BaseException,
+    *,
+    command: str,
+    payload: str,
+    secrets: tuple[str, ...] = (),
 ) -> BaseException:
-    """``RedirectRefused`` for a 3xx handshake error, else ``exc`` itself."""
+    """The coded error for a handshake the server refused with an HTTP
+    status (``RedirectRefused`` for a 3xx), else ``exc`` itself."""
     from websockets.exceptions import InvalidStatus
 
-    if isinstance(exc, InvalidStatus) and 300 <= exc.response.status_code < 400:
+    if not isinstance(exc, InvalidStatus):
+        return exc
+    status = exc.response.status_code
+    if 300 <= status < 400:
         return redirect_refused(
             url,
             exc.response.headers.get("Location"),
             command=command,
             payload=payload,
         )
-    return exc
+    from urllib.parse import urlsplit
+
+    from .transport import map_ws_open
+
+    parts = urlsplit(url)
+    mapped = map_ws_open(exc, secrets, host=parts.hostname, path=parts.path)
+    return exc if mapped is None else mapped
 
 
 async def open_async(
@@ -64,8 +96,10 @@ async def open_async(
     """
     from websockets.asyncio.client import connect
 
+    secrets = _secrets(headers)
+
     def refuse(exc: BaseException) -> BaseException:
-        return _as_refusal(url, exc, command=command, payload=payload)
+        return _as_refusal(url, exc, command=command, payload=payload, secrets=secrets)
 
     class _NoRedirect(connect):
         # websockets 13.1 and later call this on a failed handshake and
@@ -131,7 +165,13 @@ class _SyncOpen:
         self._ws: Any = None
 
     def _refuse(self, exc: BaseException) -> BaseException:
-        return _as_refusal(self._url, exc, command=self._command, payload=self._payload)
+        return _as_refusal(
+            self._url,
+            exc,
+            command=self._command,
+            payload=self._payload,
+            secrets=_secrets(self._headers),
+        )
 
     def __enter__(self) -> Any:
         from websockets.sync import client

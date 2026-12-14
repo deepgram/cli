@@ -892,13 +892,30 @@ def _ws_status(exc: BaseException) -> tuple[int, object, object] | None:
         if isinstance(status, int) and type(exc).__module__.startswith("websockets"):
             headers = getattr(response, "headers", None)
             body = getattr(response, "body", None)
-            if isinstance(body, bytes):
-                body = body.decode("utf-8", "replace")
-            return status, dict(headers or {}), body
+            # websockets 14 and later hand the body over as a bytearray.
+            if isinstance(body, (bytes, bytearray)):
+                body = bytes(body).decode("utf-8", "replace")
+            return status, dict(headers or {}), _json_or_text(body)
         status = getattr(exc, "status_code", None)  # legacy InvalidStatusCode
         if isinstance(status, int) and type(exc).__module__.startswith("websockets"):
             return status, dict(getattr(exc, "headers", None) or {}), None
     return None
+
+
+def _json_or_text(body: object) -> object:
+    """A handshake body as the API sent it: a JSON object (Deepgram's
+    ``{"err_code": ..., "err_msg": ...}``) parsed, so ``_api_message``
+    picks its message; anything else as it came."""
+    if isinstance(body, str) and body.lstrip().startswith("{"):
+        import json
+
+        try:
+            parsed = json.loads(body)
+        except ValueError:
+            return body
+        if isinstance(parsed, dict):
+            return parsed
+    return body
 
 
 def _timeout_types() -> tuple[type[BaseException], ...]:
