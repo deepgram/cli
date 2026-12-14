@@ -43,9 +43,19 @@ class _Loopback:
     ) -> None:
         if self._reply is None:
             await asyncio.sleep(30)
-        else:
-            writer.write(self._reply)
-            await writer.drain()
+            writer.close()
+            return
+        # Read what the client sent (a TLS ClientHello) before answering,
+        # and let the client hang up first: closing a socket with unread
+        # data resets it on Windows, and the client would see an aborted
+        # connection instead of a reply that isn't TLS.
+        await reader.read(65536)
+        writer.write(self._reply)
+        await writer.drain()
+        try:
+            await asyncio.wait_for(reader.read(), 5)
+        except (OSError, asyncio.TimeoutError):
+            pass
         writer.close()
 
     def _run(self) -> None:
