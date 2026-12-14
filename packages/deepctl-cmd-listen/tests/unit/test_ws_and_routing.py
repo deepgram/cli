@@ -247,6 +247,31 @@ class TestFluxModelAutoVersion:
         )
         assert mock_stream.call_args.kwargs["api_version"] == 2
 
+    @pytest.mark.parametrize(
+        "model",
+        [
+            "flux-general-en-v1.0",
+            "flux-general-en-v1.5",
+            "flux-general-multi-v1.0",
+            "flux-general-multi-v1.5",
+        ],
+    )
+    @patch("deepctl_cmd_listen.command.sys")
+    def test_pinned_flux_version_streaming_uses_v2(
+        self, mock_sys, model, command, mock_config, mock_auth_manager, mock_client
+    ):
+        """A pinned Flux STT version goes to listen v2 with its name intact.
+
+        The server parses the version suffix and serves exactly that model,
+        so dg must neither strip it nor route the name to v1.
+        """
+        mock_sys.stdin.isatty.return_value = True
+        mock_stream = self._handle_with_mic(
+            command, mock_config, mock_auth_manager, mock_client, model=model
+        )
+        assert mock_stream.call_args.kwargs["api_version"] == 2
+        assert mock_stream.call_args.kwargs["model"] == model
+
     @pytest.mark.parametrize("model", ["flux", "fluxfoo"])
     @patch("deepctl_cmd_listen.command.sys")
     def test_bare_or_typo_flux_model_uses_v1(

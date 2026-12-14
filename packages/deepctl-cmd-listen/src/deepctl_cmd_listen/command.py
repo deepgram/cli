@@ -1891,9 +1891,9 @@ class ListenCommand(BaseCommand):
         """Record the model a Flux ``Connected`` frame names, and say so on
         stderr when it isn't the name that was asked for.
 
-        A model name with no version resolves to a versioned one
-        (``flux-general-en`` to ``flux-general-en-v1.0``), and which version
-        that is changes over time. ``model_info`` is optional: when the
+        A model name with no version, such as ``flux-general-en``, resolves
+        to the current default version, and which version that is changes
+        over time. ``model_info`` is optional: when the
         server leaves it out, nothing is recorded and nothing is printed.
         """
         served = _served_model(data.get("model_info"))
