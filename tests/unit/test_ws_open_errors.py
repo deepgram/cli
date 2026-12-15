@@ -57,6 +57,8 @@ class _Refusing:
             self.requests.append(b"")
         writer.write(
             b"HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\n"
+            # Deepgram's error responses repeat Vary.
+            + b"Vary: origin\r\nVary: access-control-request-method\r\n"
             + f"Content-Length: {len(BODY)}\r\n".encode()
             + b"Connection: close\r\n\r\n"
             + BODY

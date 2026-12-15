@@ -37,14 +37,20 @@ def _deepgram_body(message: str) -> bytes:
 
 
 class _Refusing:
-    """One loopback host that answers every upgrade with ``status`` and
-    ``body``, on its own loop."""
+    """One loopback host that answers every upgrade with ``status``,
+    ``headers`` (raw header lines) and ``body``, on its own loop."""
 
-    def __init__(self, status: str = "400 Bad Request", body: bytes = b"") -> None:
+    def __init__(
+        self,
+        status: str = "400 Bad Request",
+        body: bytes = b"",
+        headers: bytes = b"",
+    ) -> None:
         self.port = 0
         self.requests: list[bytes] = []
         self._status = status
         self._body = body
+        self._headers = headers
         self._loop = asyncio.new_event_loop()
         self._ready = threading.Event()
         self._thread = threading.Thread(target=self._run, daemon=True)
@@ -65,6 +71,7 @@ class _Refusing:
         writer.write(
             f"HTTP/1.1 {self._status}\r\n".encode()
             + b"Content-Type: application/json\r\n"
+            + self._headers
             + f"Content-Length: {len(self._body)}\r\n".encode()
             + b"Connection: close\r\n\r\n"
             + self._body
@@ -235,3 +242,55 @@ def test_flux_speak_reports_the_server_reason():
 
     assert info.value.code == "invalid_argument"
     assert info.value.error == f"Deepgram rejected the request (HTTP 400): {REASON}"
+
+
+# Deepgram's error responses repeat Vary (staging and production alike).
+DEEPGRAM_HEADERS = (
+    b"Vary: origin\r\n"
+    b"Vary: access-control-request-method\r\n"
+    b"Vary: access-control-request-headers\r\n"
+)
+
+
+@pytest.mark.parametrize("mode", ["async", "sync"])
+@pytest.mark.parametrize(
+    ("status", "code"),
+    [
+        ("400 Bad Request", "invalid_argument"),
+        ("401 Unauthorized", "auth_invalid"),
+        ("403 Forbidden", "auth_forbidden"),
+    ],
+)
+def test_repeated_headers_still_map_by_status(mode, status, code):
+    reason = (
+        "Requested model 'flux-general-en-v9.9' is not available. "
+        "You could try the 'flux-general-en' model."
+    )
+    with _Refusing(
+        status=status, body=_deepgram_body(reason), headers=DEEPGRAM_HEADERS
+    ) as server:
+        err = OPENERS[mode](server.url)
+
+    assert isinstance(err, TransportError)
+    assert err.code == code
+    if code == "invalid_argument":
+        assert err.error == f"Deepgram rejected the request (HTTP 400): {reason}"
+
+
+def test_repeated_headers_keep_the_ones_that_matter():
+    """Retry-After and dg-request-id are still read next to a repeated Vary."""
+    with _Refusing(
+        status="429 Too Many Requests",
+        headers=DEEPGRAM_HEADERS + b"Retry-After: 7\r\n",
+    ) as server:
+        err = _open_async(server.url)
+    assert isinstance(err, TransportError)
+    assert err.details == {"http_status": 429, "retry_after": 7}
+
+    with _Refusing(
+        status="503 Service Unavailable",
+        headers=DEEPGRAM_HEADERS + b"dg-request-id: req-123\r\n",
+    ) as server:
+        err = _open_async(server.url)
+    assert isinstance(err, TransportError)
+    assert err.details == {"http_status": 503, "request_id": "req-123"}

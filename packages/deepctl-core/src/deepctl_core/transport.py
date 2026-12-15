@@ -884,6 +884,15 @@ def for_status(
 WS_OPEN_TIMEOUT_S = 10.0
 
 
+def _header_dict(headers: object) -> dict[str, str]:
+    """``headers`` as a plain dict. websockets' ``Headers`` raises
+    ``MultipleValuesError`` on ``dict()`` when a header repeats, and
+    Deepgram's error responses repeat ``Vary``; its ``raw_items`` keep
+    every pair, the last value of a repeated name wins."""
+    raw = getattr(headers, "raw_items", None)
+    return dict(raw()) if callable(raw) else dict(headers or {})  # type: ignore[call-overload]
+
+
 def _ws_status(exc: BaseException) -> tuple[int, object, object] | None:
     """(status, headers, body) of a refused WebSocket upgrade, if ``exc`` is one."""
     if "websockets" in sys.modules:
@@ -895,10 +904,10 @@ def _ws_status(exc: BaseException) -> tuple[int, object, object] | None:
             # websockets 14 and later hand the body over as a bytearray.
             if isinstance(body, (bytes, bytearray)):
                 body = bytes(body).decode("utf-8", "replace")
-            return status, dict(headers or {}), _json_or_text(body)
+            return status, _header_dict(headers), _json_or_text(body)
         status = getattr(exc, "status_code", None)  # legacy InvalidStatusCode
         if isinstance(status, int) and type(exc).__module__.startswith("websockets"):
-            return status, dict(getattr(exc, "headers", None) or {}), None
+            return status, _header_dict(getattr(exc, "headers", None)), None
     return None
 
 
