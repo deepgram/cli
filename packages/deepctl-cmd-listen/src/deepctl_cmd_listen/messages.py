@@ -82,6 +82,10 @@ E_LISTEN_SERVER_CLOSED_NO_REASON = (
 # server_error: Flux (listen v2) reported an error in an Error frame.
 E_LISTEN_FLUX_ERROR = "Flux STT error ({flux_code}): {description}"
 
+# Flux (listen v2) named the model serving the stream, and it isn't the name
+# that was asked for. Printed after "INFO: " in agent mode. Once per stream.
+N_LISTEN_SERVED_MODEL = "Served by {served} (requested {requested})."
+
 # network_unavailable: the connection dropped without a closing handshake.
 E_LISTEN_CONNECTION_LOST = "The connection to the server was lost."
 
