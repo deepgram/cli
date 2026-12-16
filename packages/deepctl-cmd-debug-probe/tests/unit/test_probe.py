@@ -643,6 +643,26 @@ def test_other_refusals_fail_only_that_connection(status, capsys):
         assert "/v1/listen" in err
 
 
+def test_a_refused_model_names_the_server_reason(capsys):
+    """A 400 for a model the API doesn't serve shows the API's own reason
+    on the failed connection's line, with the key scrubbed."""
+    body = json.dumps(
+        {"err_code": "Bad Request", "err_msg": f"No such model (key {KEY})"}
+    )
+
+    def process_request(connection, request):
+        return connection.respond(400, body)
+
+    proxy, _ = _run_proxy_against(process_request, connections=1)
+    assert proxy.fatal is None
+    err = " ".join(capsys.readouterr().err.split())
+    assert (
+        "Deepgram rejected the request (HTTP 400): No such model (key ****) "
+        "(invalid_argument)"
+    ) in err
+    assert KEY not in err
+
+
 def test_a_later_401_doesnt_stop_the_loop_again():
     """A second client refused after the first fatal 401 (here: while the
     server shuts down) must not stop the proxy a second time."""

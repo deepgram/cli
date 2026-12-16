@@ -884,6 +884,15 @@ def for_status(
 WS_OPEN_TIMEOUT_S = 10.0
 
 
+def _header_dict(headers: object) -> dict[str, str]:
+    """``headers`` as a plain dict. websockets' ``Headers`` raises
+    ``MultipleValuesError`` on ``dict()`` when a header repeats, and
+    Deepgram's error responses repeat ``Vary``; its ``raw_items`` keep
+    every pair, the last value of a repeated name wins."""
+    raw = getattr(headers, "raw_items", None)
+    return dict(raw()) if callable(raw) else dict(headers or {})  # type: ignore[call-overload]
+
+
 def _ws_status(exc: BaseException) -> tuple[int, object, object] | None:
     """(status, headers, body) of a refused WebSocket upgrade, if ``exc`` is one."""
     if "websockets" in sys.modules:
@@ -892,13 +901,30 @@ def _ws_status(exc: BaseException) -> tuple[int, object, object] | None:
         if isinstance(status, int) and type(exc).__module__.startswith("websockets"):
             headers = getattr(response, "headers", None)
             body = getattr(response, "body", None)
-            if isinstance(body, bytes):
-                body = body.decode("utf-8", "replace")
-            return status, dict(headers or {}), body
+            # websockets 14 and later hand the body over as a bytearray.
+            if isinstance(body, (bytes, bytearray)):
+                body = bytes(body).decode("utf-8", "replace")
+            return status, _header_dict(headers), _json_or_text(body)
         status = getattr(exc, "status_code", None)  # legacy InvalidStatusCode
         if isinstance(status, int) and type(exc).__module__.startswith("websockets"):
-            return status, dict(getattr(exc, "headers", None) or {}), None
+            return status, _header_dict(getattr(exc, "headers", None)), None
     return None
+
+
+def _json_or_text(body: object) -> object:
+    """A handshake body as the API sent it: a JSON object (Deepgram's
+    ``{"err_code": ..., "err_msg": ...}``) parsed, so ``_api_message``
+    picks its message; anything else as it came."""
+    if isinstance(body, str) and body.lstrip().startswith("{"):
+        import json
+
+        try:
+            parsed = json.loads(body)
+        except ValueError:
+            return body
+        if isinstance(parsed, dict):
+            return parsed
+    return body
 
 
 def _timeout_types() -> tuple[type[BaseException], ...]:
@@ -917,6 +943,7 @@ def _map_websocket(
     host: str | None = None,
     path: str | None = None,
     opening: bool = False,
+    timeout_s: float | None = None,
 ) -> TransportError | None:
     """A WebSocket open that failed: refused upgrade, network or timeout."""
     refused = _ws_status(exc)
@@ -929,10 +956,11 @@ def _map_websocket(
         return None
     where = _clean(host) if host else _host(exc)
     if any(isinstance(item, _timeout_types()) for item in _chain(exc)):
+        seconds = _seconds(timeout_s or WS_OPEN_TIMEOUT_S)
         return TransportError(
             "timeout",
-            {"host": where, "timeout_s": _seconds(WS_OPEN_TIMEOUT_S)},
-            {"host": where, "timeout_s": _seconds(WS_OPEN_TIMEOUT_S)},
+            {"host": where, "timeout_s": seconds},
+            {"host": where, "timeout_s": seconds},
         )
     if any(isinstance(item, OSError) for item in _chain(exc)):
         reason = _network_reason(exc)
@@ -962,16 +990,20 @@ def map_ws_open(
     *,
     host: str | None = None,
     path: str | None = None,
+    timeout_s: float | None = None,
 ) -> TransportError | None:
     """The coded error for a WebSocket open to ``host`` that raised ``exc``.
 
     A refused upgrade maps by its HTTP status through the REST table; DNS,
     connect and TLS failures map to ``network_unavailable``; an open that
-    timed out maps to ``timeout``.
+    timed out maps to ``timeout`` (``timeout_s``, by default
+    ``WS_OPEN_TIMEOUT_S``).
     """
     if isinstance(exc, TransportError):
         return exc
-    return _map_websocket(exc, secrets, host=host, path=path, opening=True)
+    return _map_websocket(
+        exc, secrets, host=host, path=path, opening=True, timeout_s=timeout_s
+    )
 
 
 def _seconds(value: float) -> int | float:

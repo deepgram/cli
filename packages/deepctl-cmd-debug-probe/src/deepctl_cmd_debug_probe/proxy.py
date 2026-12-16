@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from deepctl_core.output import get_status_console
-from deepctl_core.websocket import RedirectRefused
+from deepctl_core.transport import TransportError
 from deepctl_shared_utils.ffprobe import (
     _parse_probe_data,  # lockstep sibling; same parsing as probe_buffer
     get_ffprobe_path,
@@ -29,7 +29,6 @@ from .models import ProbeConnectionStats, ProbeSnapshot
 
 if TYPE_CHECKING:
     from deepctl_core import Config
-    from deepctl_core.transport import TransportError
     from deepctl_shared_utils.ffprobe_models import AudioProbeResult
     from websockets.asyncio.client import ClientConnection
     from websockets.http11 import Request, Response
@@ -281,13 +280,13 @@ class ProbeProxy:
             try:
                 ws_upstream = await connecting
             except (
-                RedirectRefused,
+                TransportError,
                 WebSocketException,
                 OSError,
                 asyncio.TimeoutError,
             ) as e:
-                # A refused redirect is already coded (network_unavailable)
-                # and fails only this connection.
+                # A refused upgrade (a redirect, a 400 for a model the server
+                # doesn't serve, a 401) is already coded by open_async.
                 from deepctl_core import transport
 
                 mapped = transport.map_ws_open(
