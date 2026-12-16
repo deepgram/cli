@@ -644,12 +644,24 @@ def _no_telemetry_cb(ctx: click.Context, param: click.Parameter, value: bool) ->
         pass
 
 
-def _init_telemetry(config: Config) -> None:
-    """Decide telemetry from the resolved Config. Never loads the SDK."""
+def _init_telemetry(config: Config, quiet: bool) -> None:
+    """Decide telemetry from the resolved Config. Never loads the SDK.
+
+    Reports start only after dg has said, once, that they are on: the first
+    run at a terminal prints that notice on stderr (not under ``--quiet``,
+    and not for help, which prints only the help) and sends nothing.
+    """
     try:
-        from deepctl_telemetry import init_telemetry
+        from deepctl_telemetry import claim_first_run_notice, init_telemetry
 
         init_telemetry(config)
+        if quiet or _is_help_run(sys.argv[1:] if _run_args is None else _run_args):
+            return
+        notice = claim_first_run_notice()
+        if notice is not None:
+            from deepctl_core import output
+
+            output.print_info(notice, stderr=True)
     except Exception:
         pass
 
@@ -795,7 +807,7 @@ def _show_version(ctx: click.Context, param: click.Parameter, value: bool) -> No
     is_eager=True,
     expose_value=False,
     callback=_no_telemetry_cb,
-    help="No effect: this version of dg sends no telemetry",
+    help="Send no error report for this run",
 )
 @click.option(
     "--non-interactive",
@@ -904,7 +916,7 @@ def cli(
         # Telemetry is decided here, after option parsing, so --config and
         # --no-telemetry are honored.
         if ctx.obj["config"] is not None:
-            _init_telemetry(ctx.obj["config"])
+            _init_telemetry(ctx.obj["config"], quiet)
 
 
 _commands_loaded = False

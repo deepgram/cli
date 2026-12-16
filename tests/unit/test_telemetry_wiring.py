@@ -22,6 +22,8 @@ import pytest
 from deepctl_core import BaseCommand
 
 DEAD_DSN = "http://public@127.0.0.1:9/1"
+# A DEEPCTL_TELEMETRY_DSN that isn't a loopback address (a reserved TLD).
+OFF_MACHINE_DSN = "https://k@sentry.invalid/1"
 
 
 @pytest.fixture
@@ -425,7 +427,9 @@ _PROBE = textwrap.dedent(
 )
 
 
-def _probe_env(tmp_path: Path, dsn: str | None = DEAD_DSN) -> dict[str, str]:
+def _probe_env(tmp_path: Path, dsn: str = DEAD_DSN) -> dict[str, str]:
+    """A child's environment with telemetry on. It always sets
+    DEEPCTL_TELEMETRY_DSN: without it a child would report to Sentry."""
     env = {
         key: value
         for key, value in os.environ.items()
@@ -433,8 +437,8 @@ def _probe_env(tmp_path: Path, dsn: str | None = DEAD_DSN) -> dict[str, str]:
         not in ("DEEPCTL_TELEMETRY_DISABLED", "DEEPCTL_TELEMETRY_DSN", "CI", "DO_NOT_TRACK")
         and not key.startswith("DEEPGRAM_")
     }
-    if dsn is not None:
-        env["DEEPCTL_TELEMETRY_DSN"] = dsn
+    assert dsn
+    env["DEEPCTL_TELEMETRY_DSN"] = dsn
     env.update(
         {
             "HOME": str(tmp_path),
@@ -459,7 +463,7 @@ def _probe(
     args: list[str],
     tmp_path: Path,
     stdin: str | None = None,
-    dsn: str | None = DEAD_DSN,
+    dsn: str = DEAD_DSN,
 ) -> tuple[dict, str]:
     result = subprocess.run(
         [sys.executable, "-X", "importtime", "-c", _PROBE, json.dumps(args)],
@@ -504,11 +508,156 @@ class TestSdkNotLoadedOnSuccess:
         assert probe["sdk_loaded"] is False
 
 
-class TestNoDestination:
-    """No DEEPCTL_TELEMETRY_DSN, as for every user: nothing is reported."""
+class TestBuiltInDestination:
+    """No DEEPCTL_TELEMETRY_DSN and a released install that has shown the
+    first-run notice, as for every user. In this process only, with the SDK
+    patched, so nothing can reach Sentry."""
+
+    @pytest.fixture(autouse=True)
+    def _no_override(self, telemetry_on, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.delenv(telemetry_on.DSN_ENV_VAR, raising=False)
+        monkeypatch.setattr(telemetry_on, "_released_install", lambda: True)
+        monkeypatch.setattr(telemetry_on, "notice_shown", lambda: True)
+
+    def test_unexpected_error_is_reported_to_it(
+        self, telemetry_on, boom_command
+    ) -> None:
+        with patch("sentry_sdk.init") as mock_init, patch(
+            "sentry_sdk.capture_exception"
+        ) as mock_capture, patch("sentry_sdk.flush"):
+            assert _run_main(["dg", boom_command]) == 1
+        mock_init.assert_called_once()
+        assert mock_init.call_args.kwargs["dsn"] == telemetry_on.SENTRY_DSN
+        mock_capture.assert_called_once()
+
+    def test_help_says_it_is_on(
+        self, telemetry_on, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        with patch("sentry_sdk.init") as mock_init:
+            assert _run_main(["dg", "--help"]) == 0
+        mock_init.assert_not_called()
+        last = capsys.readouterr().out.rstrip().splitlines()[-1]
+        assert last.startswith("Telemetry is on")
+
+    def test_no_telemetry_flag_is_honored(self, telemetry_on, boom_command) -> None:
+        with patch("sentry_sdk.init") as mock_init:
+            assert _run_main(["dg", "--no-telemetry", boom_command]) == 1
+        mock_init.assert_not_called()
+        assert telemetry_on._state["opt_out"] == "flag"
+
+
+class TestSourceCheckout:
+    """No DEEPCTL_TELEMETRY_DSN and an editable install, as for a
+    contributor: nothing is reported."""
+
+    @pytest.fixture(autouse=True)
+    def _editable(self, telemetry_on, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.delenv(telemetry_on.DSN_ENV_VAR, raising=False)
+        monkeypatch.setattr(telemetry_on, "_released_install", lambda: False)
+
+    def test_unexpected_error_sends_nothing(self, telemetry_on, boom_command) -> None:
+        with patch("sentry_sdk.init") as mock_init:
+            assert _run_main(["dg", boom_command]) == 1
+        mock_init.assert_not_called()
+        assert telemetry_on._state["opt_out"] == "source"
+
+    def test_help_says_it_is_off(
+        self, telemetry_on, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        _run_main(["dg", "--help"])
+        assert capsys.readouterr().out.rstrip().endswith("Telemetry is off.")
+
+
+class TestFirstRunNotice:
+    """A released install with no override that hasn't shown the notice yet,
+    run by a person at a terminal. In this process only, with the SDK
+    patched, so nothing can reach Sentry."""
+
+    @pytest.fixture
+    def marker(
+        self, telemetry_on, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> Path:
+        from deepctl import _cache
+        from deepctl_telemetry import first_run
+
+        monkeypatch.delenv(telemetry_on.DSN_ENV_VAR, raising=False)
+        monkeypatch.setattr(telemetry_on, "_released_install", lambda: True)
+        monkeypatch.setattr(_cache, "real_cache_root", lambda: str(tmp_path / "cache"))
+        monkeypatch.setattr(first_run, "_person_at_terminal", lambda: True)
+        return tmp_path / "cache" / "telemetry" / "notice-shown"
+
+    @pytest.fixture
+    def printed(self, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+        """What dg printed with print_info on stderr."""
+        from deepctl_core import output
+
+        lines: list[str] = []
+
+        def print_info(message: str, *, stderr: bool = False) -> None:
+            if stderr:
+                lines.append(message)
+
+        monkeypatch.setattr(output, "print_info", print_info)
+        return lines
+
+    def test_first_run_prints_it_and_sends_nothing(
+        self, telemetry_on, marker: Path, printed: list[str], boom_command
+    ) -> None:
+        from deepctl_telemetry.first_run import FIRST_RUN_NOTICE
+
+        with patch("sentry_sdk.init") as mock_init:
+            assert _run_main(["dg", boom_command]) == 1
+        mock_init.assert_not_called()
+        assert telemetry_on._state["opt_out"] == "notice"
+        assert printed == [FIRST_RUN_NOTICE]
+        assert marker.exists()
+
+    def test_second_run_reports_and_prints_nothing(
+        self, telemetry_on, marker: Path, printed: list[str], boom_command
+    ) -> None:
+        with patch("sentry_sdk.init") as mock_init, patch(
+            "sentry_sdk.capture_exception"
+        ) as mock_capture, patch("sentry_sdk.flush"):
+            assert _run_main(["dg", boom_command]) == 1
+            mock_init.assert_not_called()
+            del printed[:]
+            assert _run_main(["dg", boom_command]) == 1
+        mock_init.assert_called_once()
+        assert mock_init.call_args.kwargs["dsn"] == telemetry_on.SENTRY_DSN
+        mock_capture.assert_called_once()
+        assert printed == []
+
+    @pytest.mark.parametrize(
+        "argv",
+        [["--quiet", "{boom}"], ["--help"], ["{boom}", "--help"], ["help"]],
+        ids=["quiet", "root-help", "command-help", "help-command"],
+    )
+    def test_runs_that_do_not_show_it_leave_it_for_later(
+        self, telemetry_on, marker: Path, printed: list[str], boom_command, argv
+    ) -> None:
+        args = [arg.format(boom=boom_command) for arg in argv]
+        with patch("sentry_sdk.init") as mock_init:
+            _run_main(["dg", *args])
+        mock_init.assert_not_called()
+        assert printed == []
+        assert not marker.exists()
+
+    def test_not_shown_to_someone_who_opted_out(
+        self, telemetry_on, marker: Path, printed: list[str], boom_command, tmp_path
+    ) -> None:
+        config = _opt_out_config(tmp_path)
+        with patch("sentry_sdk.init") as mock_init:
+            assert _run_main(["dg", "--config", config, boom_command]) == 1
+        mock_init.assert_not_called()
+        assert printed == []
+        assert not marker.exists()
+
+
+class TestOverrideOffThisMachine:
+    """A DEEPCTL_TELEMETRY_DSN that isn't loopback: nothing is reported."""
 
     def test_unexpected_error_sends_nothing(self, tmp_path: Path) -> None:
-        probe, stderr = _probe(["probe-boom"], tmp_path, dsn=None)
+        probe, stderr = _probe(["probe-boom"], tmp_path, dsn=OFF_MACHINE_DSN)
         assert probe["code"] == 1
         assert probe["enabled"] is False
         assert probe["opt_out"] == "dsn"
@@ -517,16 +666,14 @@ class TestNoDestination:
         assert importtime, "no -X importtime output"
         assert not [ln for ln in importtime if "sentry_sdk" in ln]
 
-    def test_help_says_nothing_is_sent(self, tmp_path: Path) -> None:
+    def test_help_says_it_is_off(self, tmp_path: Path) -> None:
         result = subprocess.run(
             [sys.executable, "-c", "from deepctl.main import main; main()", "--help"],
             capture_output=True,
             text=True,
-            env=_probe_env(tmp_path, dsn=None),
+            env=_probe_env(tmp_path, dsn=OFF_MACHINE_DSN),
             timeout=120,
             check=False,
         )
         assert result.returncode == 0, result.stderr
-        assert result.stdout.rstrip().endswith(
-            "This version of dg sends no telemetry."
-        )
+        assert result.stdout.rstrip().endswith("Telemetry is off.")

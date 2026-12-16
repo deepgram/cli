@@ -428,7 +428,7 @@ class BaseCommand(ABC):
         try:
             from .telemetry_context import record_command
 
-            record_command(ctx)
+            record_command(ctx, type(self).__module__)
         except Exception:
             pass
 

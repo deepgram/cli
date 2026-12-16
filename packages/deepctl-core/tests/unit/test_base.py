@@ -1496,6 +1496,11 @@ class TestTelemetryContext:
         assert self._invoke(["listen"])["flags"] == ""
 
     @pytest.mark.unit
+    def test_records_the_module_that_defines_the_command(self):
+        # Telemetry sends the path and flags only for dg's own packages.
+        assert self._invoke(["listen"])["module"] == __name__
+
+    @pytest.mark.unit
     def test_record_swallows_exceptions(self):
         class MockCommand(BaseCommand):
             name = "test"

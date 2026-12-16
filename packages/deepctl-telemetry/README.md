@@ -2,7 +2,7 @@
 
 > Part of [deepctl](https://github.com/deepgram/cli) — Official Deepgram CLI
 
-Error reporting for deepctl; this version sends no telemetry
+Error reporting for deepctl: unexpected errors only, allowlisted fields
 
 This package provides internal APIs for deepctl and its command packages. It is not intended for direct use.
 

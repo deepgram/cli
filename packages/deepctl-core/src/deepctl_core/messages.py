@@ -302,8 +302,8 @@ W_PF_MESSAGES: dict[str, tuple[str, str, str | None]] = {
     ),
     "W-PF-TELEMETRY": (
         "project files can't change telemetry settings.",
-        "This version of dg sends no telemetry.",
-        None,
+        "Set them in {user_config}.",
+        AGENT_SETTINGS_HINT,
     ),
     "W-PF-UPDATE": (
         "project files can't change update settings.",

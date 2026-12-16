@@ -505,9 +505,11 @@ flag: `dg --output json <command>`. `dg speak --output FILE` writes audio to
 
 ## Telemetry
 
-This version of dg sends no telemetry: no error reports, usage data or other telemetry, whether a command succeeds or fails. dg still contacts the Deepgram API for the commands you run, and pypi.org to check for updates.
+When a command fails with an unexpected error, dg sends one error report to Deepgram's Sentry project. Nothing is sent when a command succeeds, `--help` and `--version` included, or for a usage error or another error dg reports to you. Nothing is sent either until dg has told you about this: the first run at a terminal prints a one-time notice, and reports start with the run after it.
 
-The `DEEPCTL_TELEMETRY_DISABLED` environment variable and the `telemetry.enabled` setting in `config.yaml` are still accepted, and the new `--no-telemetry` flag is accepted too, but none of them has an effect in this version. `DEEPCTL_TELEMETRY_DSN` is now ignored unless it points at the local machine, which is for tests. The last line of `dg --help` says that dg sends no telemetry.
+A report holds the exception type, the module, function and line number of each stack frame, the command path, the names of the flags used, and the dg version, operating system, CPU architecture and Python version. It never holds flag values or arguments, file names or paths, environment variables, API keys, request or response data, error messages, log output, variable values, your hostname or your username. [docs/telemetry.md](docs/telemetry.md) lists every field.
+
+To turn it off, pass `--no-telemetry` for one command, set `DEEPCTL_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1`, or put `telemetry.enabled: false` in your `config.yaml`. It is off whenever `CI` is set. To see a report instead of sending it, run a command with `DEEPCTL_TELEMETRY=log`. The last line of `dg --help` says whether telemetry is on.
 
 ## Development
 
@@ -554,7 +556,7 @@ cli/
 │   ├── deepctl-core/                 # Core components for deepctl
 │   ├── deepctl-plugin-example/       # Example plugin for deepctl
 │   ├── deepctl-shared-utils/         # Shared utilities for deepctl
-│   └── deepctl-telemetry/            # Error reporting for deepctl; this version sends no telemetry
+│   └── deepctl-telemetry/            # Error reporting for deepctl: unexpected errors only, allowlisted fields
 ├── tests/                            # Integration tests
 └── Makefile                          # Development tasks
 ```
@@ -630,7 +632,7 @@ cli/
 | [`deepctl-core`](packages/deepctl-core) | Core components for deepctl |
 | [`deepctl-plugin-example`](packages/deepctl-plugin-example) | Example plugin for deepctl |
 | [`deepctl-shared-utils`](packages/deepctl-shared-utils) | Shared utilities for deepctl |
-| [`deepctl-telemetry`](packages/deepctl-telemetry) | Error reporting for deepctl; this version sends no telemetry |
+| [`deepctl-telemetry`](packages/deepctl-telemetry) | Error reporting for deepctl: unexpected errors only, allowlisted fields |
 <!-- END:packages -->
 
 ## Release

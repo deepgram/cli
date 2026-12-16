@@ -1,9 +1,13 @@
 """Sentry-backed telemetry client: unexpected errors only, allowlisted fields.
 
-This version has no built-in destination, so it sends no telemetry. A
-report can go only to a DEEPCTL_TELEMETRY_DSN override on a loopback
-address, which exists for tests and local sinks. Without one, telemetry is
-off: no hooks are installed and the SDK is never imported.
+Reports go to the built-in destination, SENTRY_DSN, unless
+DEEPCTL_TELEMETRY_DSN is set. That override exists for tests and local
+sinks: a loopback address replaces the destination, and any other value
+turns telemetry off, so it can never send reports to another host. Only a
+released install uses the built-in destination: dg run from a source
+checkout (an editable install) has none, so its errors are never reported.
+And nothing goes to the built-in destination until a run after the one
+that showed the first-run notice (see first_run.py).
 
 The SDK is never imported on the success path. ``init_telemetry`` only
 records the enabled decision and installs stdlib exception hooks;
@@ -25,6 +29,8 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from .first_run import notice_shown
+
 if TYPE_CHECKING:
     from types import TracebackType
 
@@ -37,8 +43,14 @@ if TYPE_CHECKING:
 # ignored, and `--help` says this version of dg sends no telemetry.
 TELEMETRY_BUILD_ENABLED = True
 
-# There is no built-in destination: _dsn() returns a DEEPCTL_TELEMETRY_DSN
-# override on a loopback address, or None, and with None nothing is sent.
+# The built-in destination: the `deepgram-cli` Sentry project. A DSN only
+# lets a client submit events, and it ships in every install, so it is not a
+# secret. Never point this at the `dx-cli` project that 0.2.21 to 0.4.0
+# reported to: that project is retired, and a test rejects its key and ID.
+SENTRY_DSN = (
+    "https://aec8f3dd040673b864c284fc1491755c"
+    "@o206115.ingest.us.sentry.io/4512538396459008"
+)
 
 DSN_ENV_VAR = "DEEPCTL_TELEMETRY_DSN"
 DISABLE_ENV_VAR = "DEEPCTL_TELEMETRY_DISABLED"
@@ -67,11 +79,13 @@ FLUSH_FLOOR_SECONDS = 0.05
 def _fresh_state() -> dict[str, Any]:
     """Per-run state, stdlib types only.
 
-    `opt_out` names the switch that turned telemetry off ("build", "dsn"
-    when there is no destination, "flag", "env", "do_not_track", "ci" or
-    "config"); `config_path` is the user config file the decision was read
-    from; `reported` is set once a report starts, `sent` once an event has
-    been handed to the transport.
+    `opt_out` names what turned telemetry off: "build", "source" (dg
+    runs from a source checkout), "dsn" (DEEPCTL_TELEMETRY_DSN isn't a
+    loopback address), "flag", "env", "do_not_track", "ci", "config", or
+    "notice" (the first-run notice hasn't been shown before this run).
+    `config_path` is the user config file the decision was read from;
+    `reported` is set once a report starts, `sent` once an event has been
+    handed to the transport.
     """
     return {
         "enabled": False,
@@ -210,7 +224,7 @@ def _opt_out_source(config: Config) -> str | None:
     if not TELEMETRY_BUILD_ENABLED:
         return "build"
     if _dsn() is None:
-        return "dsn"
+        return "dsn" if DSN_ENV_VAR in os.environ else "source"
     if _state["disabled_for_run"]:
         return "flag"
     if _env_opts_out():
@@ -221,18 +235,25 @@ def _opt_out_source(config: Config) -> str | None:
         return "ci"
     if _user_config_opts_out(config):
         return "config"
+    # Only a report that leaves this machine waits for the first-run notice:
+    # a loopback sink and log mode send nothing to Deepgram.
+    if DSN_ENV_VAR not in os.environ and not _log_mode() and not notice_shown():
+        return "notice"
     return None
 
 
 def is_enabled(config: Config) -> bool:
     """Whether telemetry may report an error for this invocation.
 
-    Resolution order: the build switch, then whether there is a
-    destination (a loopback DEEPCTL_TELEMETRY_DSN; without one telemetry is
-    off), then `--no-telemetry` for this run, then the env overrides
+    Resolution order: the build switch, then the destination (running
+    from a source checkout turns telemetry off, and so does a
+    DEEPCTL_TELEMETRY_DSN that isn't a loopback address), then
+    `--no-telemetry` for this run, then the env overrides
     (DEEPCTL_TELEMETRY_DISABLED or DEEPCTL_TELEMETRY set to off,
     DO_NOT_TRACK, CI), then `telemetry.enabled` in the user's config file
-    (default on). The project's `deepgram.yaml` is never read.
+    (default on), then the first-run notice: nothing is sent to the
+    built-in destination until an earlier run has shown it. The project's
+    `deepgram.yaml` is never read.
     """
     return _opt_out_source(config) is None
 
@@ -306,16 +327,70 @@ def _reportable(exc: BaseException | None) -> BaseException | None:
     return exc if isinstance(exc, Exception) else None
 
 
-def _dsn() -> str | None:
-    """A DEEPCTL_TELEMETRY_DSN override on loopback, or None.
+def _released_install() -> bool:
+    """Whether this dg is an installed release, not a source checkout.
 
-    There is no built-in DSN, so without an override there is nowhere to
-    send a report. The override exists for tests and local sinks, so a
-    non-loopback value is ignored rather than allowed to redirect reports.
+    Read from the install's own metadata, so it doesn't depend on an
+    environment variable. Three things must hold:
+
+    - deepctl's metadata was written by an installer: it has a `WHEEL`
+      file. The `deepctl.egg-info` a build leaves in the source tree has
+      none, and that is the metadata Python finds when the tree is on
+      PYTHONPATH.
+    - The `deepctl` package that is running is the copy that metadata
+      describes, not a source tree placed ahead of it on the path.
+    - The install isn't editable. An editable install (`uv sync`,
+      `pip install -e .`) records `"dir_info": {"editable": true}` in
+      `direct_url.json` (PEP 610). An install from an index has no such
+      file, and one from a wheel, an archive or a plain directory build
+      (as Homebrew does) has one that doesn't say editable.
+
+    False when any of it can't be read.
     """
-    override = os.environ.get(DSN_ENV_VAR, "").strip()
-    if not override:
-        return None
+    try:
+        import importlib.metadata
+        import importlib.util
+        import json
+
+        dist = importlib.metadata.distribution("deepctl")
+        if dist.read_text("WHEEL") is None:
+            return False
+        spec = importlib.util.find_spec("deepctl")
+        installed = dist.locate_file("deepctl/__init__.py")
+        if spec is None or spec.origin is None:
+            return False
+        if not os.path.samefile(spec.origin, str(installed)):
+            return False
+        raw = dist.read_text("direct_url.json")
+        if raw is None:
+            return True
+        info = json.loads(raw)
+    except Exception:
+        return False
+    if not isinstance(info, dict):
+        return False
+    dir_info = info.get("dir_info")
+    return not (isinstance(dir_info, dict) and dir_info.get("editable") is True)
+
+
+def _dsn() -> str | None:
+    """Where a report goes: SENTRY_DSN, a loopback override, or None.
+
+    Without an override, a released install reports to SENTRY_DSN and a
+    source checkout has no destination, so work in progress is never
+    reported as a release (see `_released_install`).
+
+    DEEPCTL_TELEMETRY_DSN exists for tests and local sinks. Set to a
+    loopback address it replaces the built-in destination. Set to anything
+    else, an empty value included, it yields None, which turns telemetry
+    off: the override can't redirect reports to another host, and it never
+    falls back to the built-in destination, so a test run that sets it
+    can't reach Sentry.
+    """
+    override = os.environ.get(DSN_ENV_VAR)
+    if override is None:
+        return SENTRY_DSN if _released_install() else None
+    override = override.strip()
     try:
         import ipaddress
         from urllib.parse import urlsplit
@@ -331,16 +406,15 @@ def _dsn() -> str | None:
 def report_exception(exc: BaseException | None) -> bool:
     """Send one error report for `exc` if telemetry is on.
 
-    Does nothing, and never imports the SDK, without a loopback
-    DEEPCTL_TELEMETRY_DSN. Imports and initializes the SDK only here. At
-    most one report per process. The flush waits at most
-    FLUSH_TIMEOUT_SECONDS after init, and the whole call is held to
-    REPORT_BUDGET_SECONDS (but the flush always gets FLUSH_FLOOR_SECONDS);
-    there is no flush when no event was queued. With DEEPCTL_TELEMETRY=log
-    the event is printed to stderr instead and nothing is sent, not even to
-    the loopback DSN. Never raises an Exception; a KeyboardInterrupt during
-    the flush propagates to the caller. Returns whether an event was handed
-    to the SDK.
+    Does nothing, and never imports the SDK, when telemetry is off. Imports
+    and initializes the SDK only here. At most one report per process. The
+    flush waits at most FLUSH_TIMEOUT_SECONDS after init, and the whole call
+    is held to REPORT_BUDGET_SECONDS (but the flush always gets
+    FLUSH_FLOOR_SECONDS); there is no flush when no event was queued. With
+    DEEPCTL_TELEMETRY=log the event is printed to stderr instead and nothing
+    is sent, to Sentry or to a loopback DSN. Never raises an Exception; a
+    KeyboardInterrupt during the flush propagates to the caller. Returns
+    whether an event was handed to the SDK.
     """
     started = time.monotonic()
     with _report_lock:
@@ -422,8 +496,9 @@ def _sdk_options(dsn: str | None, cli_version: str) -> dict[str, Any]:
     rule holds). No traces, profiles, sessions or logs, and no locals,
     source lines, stack snapshots or hostname. No proxy: an empty
     `http_proxy` and `https_proxy` stop the SDK from falling back to a proxy
-    from the environment or the system settings, so a report to a loopback
-    DSN stays on this machine. `before_send` and `before_send_transaction`
+    from the environment or the system settings, so a report goes straight
+    to its destination or not at all, and one to a loopback DSN stays on
+    this machine. `before_send` and `before_send_transaction`
     then rebuild whatever is left from the allowlist in `_rebuild_event`.
     """
     return {
@@ -547,8 +622,12 @@ _KNOWN_PACKAGES = frozenset(
 OTHER_NAME = "<other>"
 
 
+def _top_level(module: str) -> str:
+    return module.split(".", 1)[0]
+
+
 def _known_module(module: str) -> bool:
-    top = module.split(".", 1)[0]
+    top = _top_level(module)
     return (
         top in _FIRST_PARTY
         or top in _KNOWN_PACKAGES
@@ -570,13 +649,21 @@ def _match(pattern: re.Pattern[str], value: object) -> str | None:
 
 
 def _allowed_tags() -> dict[str, str]:
-    """Run-level fields: command path, flag names, version, OS, arch, Python."""
+    """Run-level fields: command path, flag names, version, OS, arch, Python.
+
+    The command path and flag names are sent only for a command defined in
+    one of dg's own packages. A plugin's command name and flag names are its
+    own identifiers, like its module and function names, and are left out.
+    """
     try:
         from deepctl_core.telemetry_context import command_context
 
         context = command_context()
     except ImportError:
         # An older deepctl-core without the context: report without cmd.*.
+        context = {}
+    module = _match(_NAME_RE, context.get("module")) or ""
+    if _top_level(module) not in _FIRST_PARTY:
         context = {}
     candidates = {
         "cmd.path": _match(_COMMAND_RE, context.get("command")),
