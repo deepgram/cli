@@ -136,6 +136,27 @@ class TestCommandErrors:
         assert proc.stdout == ""
         assert proc.stderr.count("File not found") == 1
 
+    @pytest.mark.parametrize("dg_agent", ["1", "0"])
+    def test_missing_project_is_not_a_bug_in_dg(
+        self, home: Path, dg_agent: str
+    ) -> None:
+        """A key and no project ID: the user's setup, reported once with
+        what to do, never through the root handler's catch-all."""
+        proc = _dg(home, "keys", DG_AGENT=dg_agent)
+        assert proc.returncode == 1
+        assert proc.stderr.count("Project ID is required for this command.") == 1
+        assert "--project-id" in proc.stderr and "DEEPGRAM_PROJECT_ID" in proc.stderr
+        assert "Command failed" not in proc.stderr
+        assert "bug in dg" not in proc.stderr
+        assert "github.com/deepgram/cli/issues" not in proc.stderr
+
+    def test_missing_project_machine_format(self, home: Path) -> None:
+        proc = _dg(home, "-o", "json", "keys")
+        assert proc.returncode == 1
+        payload = json.loads(proc.stdout)
+        assert payload["status"] == "error"
+        assert payload["error"] == "Project ID is required for this command."
+
     def test_login_errors_go_to_stderr(self, home: Path) -> None:
         proc = _dg(home, "login", "--api-key", "bad", DG_AGENT="0")
         assert proc.returncode != 0
