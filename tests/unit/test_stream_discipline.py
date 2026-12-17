@@ -74,6 +74,19 @@ def _dg(home: Path, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
     )
 
 
+def _no_user_config(home: Path) -> dict[str, str]:
+    """On Windows the user config is in the profile's AppData, not HOME: point it
+    into the test's home so a developer's own profile (and its project ID)
+    isn't read."""
+    if sys.platform != "win32":
+        return {}
+    return {
+        "USERPROFILE": str(home),
+        "APPDATA": str(home / "AppData" / "Roaming"),
+        "LOCALAPPDATA": str(home / "AppData" / "Local"),
+    }
+
+
 def _user_config(home: Path) -> Path:
     path = home / ".config" / "deepctl" / "config.yaml"
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -142,7 +155,7 @@ class TestCommandErrors:
     ) -> None:
         """A key and no project ID: the user's setup, reported once with
         what to do, never through the root handler's catch-all."""
-        proc = _dg(home, "keys", DG_AGENT=dg_agent)
+        proc = _dg(home, "keys", DG_AGENT=dg_agent, **_no_user_config(home))
         assert proc.returncode == 1
         assert proc.stderr.count("Project ID is required for this command.") == 1
         assert "--project-id" in proc.stderr and "DEEPGRAM_PROJECT_ID" in proc.stderr
@@ -151,7 +164,7 @@ class TestCommandErrors:
         assert "github.com/deepgram/cli/issues" not in proc.stderr
 
     def test_missing_project_machine_format(self, home: Path) -> None:
-        proc = _dg(home, "-o", "json", "keys")
+        proc = _dg(home, "-o", "json", "keys", **_no_user_config(home))
         assert proc.returncode == 1
         payload = json.loads(proc.stdout)
         assert payload["status"] == "error"
