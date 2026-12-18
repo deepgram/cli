@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.5.1](https://github.com/deepgram/cli/compare/v0.5.0...v0.5.1) (2026-12-18)
+
+
+### Features
+
+* **core:** install deepgram-skills-v1.9.0 by default ([#194](https://github.com/deepgram/cli/issues/194)) ([14efa0b](https://github.com/deepgram/cli/commit/14efa0b2ec477b576321f40580e624ecdd1c0ef3))
+* **listen:** report the model that served a Flux stream ([#189](https://github.com/deepgram/cli/issues/189)) ([2ff4a95](https://github.com/deepgram/cli/commit/2ff4a9508053fad133cba961de6d04ea9aa23c92))
+
+
+### Bug Fixes
+
+* **core:** report failed WebSocket opens with a coded error ([#190](https://github.com/deepgram/cli/issues/190)) ([f15146c](https://github.com/deepgram/cli/commit/f15146c0daad5df7548351496f9f88a08694ef9d))
+
 ## [0.5.0](https://github.com/deepgram/cli/compare/v0.4.1...v0.5.0) (2026-11-12)
 
 
