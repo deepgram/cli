@@ -30,12 +30,12 @@ REF_ENV_VAR = "DEEPCTL_SKILLS_REF"
 
 # The default bundle is pinned by full commit SHA plus the sha256 of its
 # codeload tarball, because the release tag is a lightweight, movable tag.
-DEFAULT_SKILLS_COMMIT = "02bc27cb88b97c36ad552ff0e98e7c522fd06f90"
+DEFAULT_SKILLS_COMMIT = "e8074974d40b2681b244c590703706aff12c0492"
 DEFAULT_SKILLS_SHA256 = (
-    "33a60b2a296f70f6a0cd61b77d8fe4d7565f229136edf877b399a83278731929"
+    "854f70209cb1d605c21ee1b14f2a4af30b1b89ab2d18f74e54c55b1c90dab309"
 )
 #: The release that DEFAULT_SKILLS_COMMIT is. A label for people; never fetched.
-DEFAULT_SKILLS_RELEASE = "deepgram-skills-v1.8.0"
+DEFAULT_SKILLS_RELEASE = "deepgram-skills-v1.9.0"
 
 _MANIFEST_PATH = ".claude-plugin/marketplace.json"
 _PLUGIN_NAME = "deepgram"
