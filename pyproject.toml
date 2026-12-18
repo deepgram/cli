@@ -75,6 +75,10 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+sagemaker = [
+    "deepgram-sdk>=7.8.1,<8",
+    "deepgram-sagemaker>=0.4.0; python_version >= '3.12'",
+]
 dev = [
     # Testing
     "pytest>=7.0.0",
@@ -144,6 +148,11 @@ files = "src/,packages/*/src,scripts/"
 module = ["tomli"]
 # The pre-3.11 fallback for tomllib in scripts/. It is not installed, and
 # mypy checks that branch because python_version is pinned to 3.10.
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["numpy"]
+# Optional mic dependency, imported lazily on the SageMaker live-mic path.
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]

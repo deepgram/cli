@@ -187,6 +187,48 @@
       },
       {
         "class": "option",
+        "name": "sagemaker_region",
+        "opts": [
+          "--sagemaker-region"
+        ],
+        "secondary_opts": [],
+        "type": {
+          "name": "text"
+        },
+        "required": false,
+        "nargs": 1,
+        "metavar": null,
+        "eager": false,
+        "expose": true,
+        "multiple": false,
+        "is_flag": false,
+        "count": false,
+        "hidden": false,
+        "help": "AWS region for --sagemaker-endpoint (default: AWS_REGION or us-west-2)"
+      },
+      {
+        "class": "option",
+        "name": "sagemaker_endpoint",
+        "opts": [
+          "--sagemaker-endpoint"
+        ],
+        "secondary_opts": [],
+        "type": {
+          "name": "text"
+        },
+        "required": false,
+        "nargs": 1,
+        "metavar": null,
+        "eager": false,
+        "expose": true,
+        "multiple": false,
+        "is_flag": false,
+        "count": false,
+        "hidden": false,
+        "help": "Stream Aura speech through this Amazon SageMaker endpoint using AWS credentials (or set SAGEMAKER_ENDPOINT_NAME). Requires Python 3.12+ and deepctl[sagemaker]."
+      },
+      {
+        "class": "option",
         "name": "model",
         "opts": [
           "--model",

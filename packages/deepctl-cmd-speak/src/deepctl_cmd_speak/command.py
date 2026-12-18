@@ -46,6 +46,12 @@ from deepctl_core.output import (
     print_warning,
     stderr_console,
 )
+from deepctl_core.sagemaker import (
+    SageMakerTransportError,
+    create_sagemaker_client,
+    endpoint_name,
+    region_name,
+)
 from deepctl_core.signals import coalescing as _coalescing
 from deepctl_core.signals import defer_in_importlib as _defer_in_importlib
 from deepctl_core.signals import die_by_signal as _die_by_signal
@@ -939,7 +945,28 @@ class SpeakCommand(BaseCommand):
                 ),
                 "type": str,
                 "is_option": True,
-                "default": _DEFAULT_MODEL,
+                # Resolve the default in handle(): hosted Speak defaults to
+                # Flux, while SageMaker supports Aura Speak v1 only.
+                "default": None,
+            },
+            {
+                "names": ["--sagemaker-endpoint"],
+                "help": (
+                    "Stream Aura speech through this Amazon SageMaker endpoint "
+                    "using AWS credentials (or set SAGEMAKER_ENDPOINT_NAME). "
+                    "Requires Python 3.12+ and deepctl[sagemaker]."
+                ),
+                "type": str,
+                "is_option": True,
+            },
+            {
+                "names": ["--sagemaker-region"],
+                "help": (
+                    "AWS region for --sagemaker-endpoint "
+                    "(default: AWS_REGION or us-west-2)"
+                ),
+                "type": str,
+                "is_option": True,
             },
             {
                 "names": ["--encoding"],
@@ -1008,6 +1035,10 @@ class SpeakCommand(BaseCommand):
                 "is_option": True,
             },
         ]
+
+    def uses_external_auth(self, **kwargs: Any) -> bool:
+        """SageMaker signs streams with AWS credentials, not a Deepgram key."""
+        return endpoint_name(kwargs.get("sagemaker_endpoint")) is not None
 
     # ── Checks before the request ─────────────────────────────────────
 
@@ -1181,7 +1212,11 @@ class SpeakCommand(BaseCommand):
             return planned
 
         text = kwargs.get("text")
-        model = kwargs.get("model") or _DEFAULT_MODEL
+        sagemaker_endpoint = endpoint_name(kwargs.get("sagemaker_endpoint"))
+        sagemaker_region = region_name(kwargs.get("sagemaker_region"))
+        model = kwargs.get("model") or (
+            "aura-2-asteria-en" if sagemaker_endpoint else _DEFAULT_MODEL
+        )
         encoding = kwargs.get("encoding")
         container = kwargs.get("container")
         sample_rate = kwargs.get("sample_rate")
@@ -1194,6 +1229,11 @@ class SpeakCommand(BaseCommand):
 
         # --list-voices: discover voices and exit before any TTS generation.
         if list_voices:
+            if sagemaker_endpoint:
+                raise click.ClickException(
+                    "--list-voices is not available through SageMaker. SageMaker "
+                    "endpoints serve one deployed Aura model."
+                )
             return self._list_voices(client)
 
         # Resolve text input: arg > --file > stdin. "-" reads stdin in every
@@ -1238,7 +1278,7 @@ class SpeakCommand(BaseCommand):
         # A player that cannot decode what we are about to request should say
         # so now, before the API call, rather than emit silence or a decoder
         # error after synthesis.
-        if player is not None:
+        if player is not None and not sagemaker_endpoint:
             unplayable = _check_playable(
                 player, is_flux=is_flux, encoding=encoding, container=container
             )
@@ -1270,6 +1310,29 @@ class SpeakCommand(BaseCommand):
             # hint why.
             print_warning(msg.PLAY_STDOUT_EMPTY, stderr=True, ignore_quiet=True)
 
+        # Refuse before any file is opened, so a refusal leaves nothing behind.
+        if sagemaker_endpoint:
+            if is_flux:
+                raise click.ClickException(
+                    "SageMaker supports Aura Speak v1 streaming only. Flux Speak "
+                    "v2 models must use the Deepgram Cloud transport."
+                )
+            if not model.lower().startswith("aura-"):
+                raise click.ClickException(
+                    f"SageMaker Speak supports Aura models only (got '{model}')."
+                )
+            if container:
+                raise click.ClickException(
+                    "--container is not available for SageMaker Aura streaming. "
+                    "The transport returns audio chunks rather than a REST container."
+                )
+            encoding = encoding or "linear16"
+            if encoding != "linear16":
+                raise click.ClickException(
+                    "SageMaker Aura streaming currently supports linear16 output "
+                    "only. Raw companded audio cannot be played safely."
+                )
+
         audio_file = sinks.AudioFile(planned.target) if planned.target else None
         if audio_file is not None and audio_file.is_stdout:
             # stdout carries audio, so a failure is reported on stderr
@@ -1283,6 +1346,11 @@ class SpeakCommand(BaseCommand):
                     result = self._speak(
                         client,
                         is_flux=is_flux,
+                        sagemaker=(
+                            (sagemaker_endpoint, sagemaker_region)
+                            if sagemaker_endpoint
+                            else None
+                        ),
                         text=text,
                         model=model,
                         encoding=encoding,
@@ -1349,6 +1417,7 @@ class SpeakCommand(BaseCommand):
         client: DeepgramClient,
         *,
         is_flux: bool,
+        sagemaker: tuple[str, str] | None = None,
         text: str,
         model: str,
         encoding: str | None,
@@ -1359,6 +1428,17 @@ class SpeakCommand(BaseCommand):
         player: str | None,
         audio_file: sinks.AudioFile | None,
     ) -> BaseResult | SpeakCodedError | None:
+        if sagemaker is not None:
+            return self._speak_sagemaker(
+                endpoint=sagemaker[0],
+                region=sagemaker[1],
+                text=text,
+                model=model,
+                encoding=encoding or "linear16",
+                sample_rate=sample_rate or 24000.0,
+                player=player,
+                audio_file=audio_file,
+            )
         if is_flux:
             return self._speak_flux(
                 client,
@@ -1861,6 +1941,187 @@ class SpeakCommand(BaseCommand):
         if self._output_failed:
             return 1
         return super().exit_code_for(result)
+
+    # ── SageMaker (Aura Speak v1 over HTTP/2 streaming) ───────────────
+
+    def _speak_sagemaker(
+        self,
+        *,
+        endpoint: str,
+        region: str,
+        text: str,
+        model: str,
+        encoding: str,
+        sample_rate: float,
+        player: str | None,
+        audio_file: sinks.AudioFile | None,
+    ) -> BaseResult | SpeakCodedError | None:
+        """Aura audio through the SageMaker transport.
+
+        Stdout gets the audio as it arrives, behind a streaming WAV header.
+        A file or a player needs the whole utterance (a WAV header declares
+        its length), so those buffer and wrap once.
+        """
+        import asyncio
+
+        to_stdout = audio_file is not None and audio_file.is_stdout
+        live = to_stdout or (audio_file is None and player is None)
+        rate = int(sample_rate)
+        pcm = bytearray()
+        total = 0
+        wrote_header = False
+        failure: BaseException | None = None
+
+        def receive(chunk: bytes) -> None:
+            nonlocal total, wrote_header
+            if not chunk:
+                return
+            total += len(chunk)
+            if not live:
+                pcm.extend(chunk)
+                return
+            out = audio_file if to_stdout else None
+            if out is not None:
+                if not wrote_header:
+                    out.write(_streaming_wav_header(sample_rate=rate))
+                    wrote_header = True
+                out.write(chunk)
+                return
+            # No file, no player: audio goes straight to stdout.
+            self.stdout_is_protocol = True
+            buf = sys.stdout.buffer
+            if not wrote_header:
+                buf.write(_streaming_wav_header(sample_rate=rate))
+                wrote_header = True
+            buf.write(chunk)
+            buf.flush()
+
+        def guarded(chunk: bytes) -> None:
+            # The transport's event loop must not swallow a sink failure:
+            # keep it, stop the stream, and raise it from here afterwards.
+            nonlocal failure
+            if failure is not None:
+                return
+            try:
+                receive(chunk)
+            except BaseException as exc:
+                failure = exc
+                raise
+
+        console.print(f"[blue]Generating speech with {model} on SageMaker...[/blue]")
+        try:
+            asyncio.run(
+                self._sagemaker_speak_stream(
+                    endpoint=endpoint,
+                    region=region,
+                    text=text,
+                    model=model,
+                    encoding=encoding,
+                    sample_rate=sample_rate,
+                    receive=guarded,
+                )
+            )
+        except SageMakerTransportError as exc:
+            raise click.ClickException(str(exc)) from exc
+        except OSError as exc:
+            if failure is exc and _reader_gone(exc, sys.stdout.buffer):
+                _silence_stdout()
+                return None
+            if failure is exc:
+                return _stdout_unwritable(exc)
+            raise
+        if failure is not None:
+            raise failure
+
+        if total == 0:
+            raise click.ClickException("SageMaker Aura streaming returned no audio.")
+
+        if live:
+            console.print(f"[green]✓ Wrote {total:,} bytes to stdout[/green]")
+            # Audio already occupies stdout; returning a structured result
+            # would append JSON/YAML/CSV bytes and corrupt the stream.
+            return None
+
+        wav = _pcm_to_wav(bytes(pcm), sample_rate=rate)
+        if audio_file is not None:
+            audio_file.write(wav)
+            audio_file.commit()
+            self._saved(audio_file)
+        if player:
+            console.print(f"[blue]Playing audio ({player})...[/blue]")
+            _play_audio(
+                player,
+                wav,
+                suffix=_play_suffix(is_flux=False, encoding=encoding, container="wav"),
+            )
+            if audio_file is None:
+                console.print(f"[green]✓ Played {total:,} bytes[/green]")
+        return _speak_result(
+            audio_file,
+            model=model,
+            bytes_written=(audio_file.bytes_written if audio_file else 0) or total,
+            played=bool(player),
+        )
+
+    async def _sagemaker_speak_stream(
+        self,
+        *,
+        endpoint: str,
+        region: str,
+        text: str,
+        model: str,
+        encoding: str,
+        sample_rate: float,
+        receive: Callable[[bytes], None],
+    ) -> None:
+        """Drive Speak v1's streaming connection and pass audio chunks to ``receive``."""
+        import asyncio
+
+        from deepgram.core.events import EventType
+        from deepgram.speak.v1.types import SpeakV1Close, SpeakV1Flush, SpeakV1Text
+
+        client = create_sagemaker_client(endpoint, region)
+        errors: list[str] = []
+        finished = asyncio.Event()
+
+        def on_message(message: Any) -> None:
+            if isinstance(message, (bytes, bytearray)):
+                try:
+                    receive(bytes(message))
+                except BaseException:
+                    finished.set()
+                    raise
+
+        def on_error(error: Any) -> None:
+            errors.append(str(error))
+            finished.set()
+
+        def on_close(_: Any) -> None:
+            finished.set()
+
+        async with client.speak.v1.connect(
+            model=model,
+            encoding=encoding,
+            sample_rate=str(int(sample_rate)),
+        ) as connection:
+            connection.on(EventType.MESSAGE, on_message)
+            connection.on(EventType.ERROR, on_error)
+            connection.on(EventType.CLOSE, on_close)
+            listen_task = asyncio.create_task(connection.start_listening())
+            try:
+                await asyncio.sleep(0)
+                await connection.send_text(SpeakV1Text(type="Speak", text=text))
+                await connection.send_flush(SpeakV1Flush(type="Flush"))
+                await connection.send_close(SpeakV1Close(type="Close"))
+                await asyncio.wait_for(finished.wait(), timeout=30)
+            finally:
+                if not listen_task.done():
+                    listen_task.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await listen_task
+
+        if errors:
+            raise click.ClickException(f"SageMaker Speak error: {errors[-1]}")
 
     def _list_voices(self, client: DeepgramClient) -> BaseResult:
         """List available TTS voices as a table (mirrors `dg models`)."""

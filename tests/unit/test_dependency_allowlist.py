@@ -237,6 +237,10 @@ def _planted(lock: dict[str, Any], extra_dep: str) -> dict[str, Any]:
     depends on six (a transitive addition)."""
     packages = []
     for package in lock["package"]:
+        if package["name"] in {extra_dep, "six"}:
+            # A real entry (aiohttp arrives through the sagemaker extra) would
+            # sit beside the synthetic one and drag in its own dependencies.
+            continue
         package = dict(package)
         if package["name"] == "deepctl-core":
             package["dependencies"] = [
