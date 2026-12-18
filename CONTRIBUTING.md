@@ -13,15 +13,25 @@ cd cli
 uv sync --group dev
 
 # Run all checks
-make dev          # format + lint + test
+make verify       # what CI's lint, lockstep and test jobs check
+make verify-fast  # the same, without the test suite
+make dev          # format + fix lints + test
 make check        # format + lint + typecheck (no tests)
 ```
+
+`make verify` reports each failure with its file, line and rule, and the
+command that fixes it. `make verify ARGS="--json"` prints the same report as
+one JSON document ([schema](docs/contracts/verify.schema.json)), which is the
+form a coding agent should read. [AGENTS.md](AGENTS.md) lists what the project
+guarantees and the test behind each guarantee; [REVIEW.md](REVIEW.md) is what
+a review looks for.
 
 ## Development Workflow
 
 1. **Create a branch** from `main`
 2. **Make your changes** following the conventions below
-3. **Run `make dev`** to ensure everything passes
+3. **Run `make dev`** to format and fix lints, then **`make verify`** to
+   check what CI checks
 4. **Run `make readmes`** if you added or modified packages
 5. **Submit a pull request**
 

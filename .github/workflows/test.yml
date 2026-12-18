@@ -76,6 +76,12 @@ jobs:
       - name: Type check
         run: uv run mypy src/ packages/*/src scripts/
 
+      # The sub-package READMEs and the marked sections of the root README
+      # are generated from pyproject metadata. Nothing else notices a stale
+      # one. Run `make readmes` to fix it.
+      - name: Check generated READMEs
+        run: make readmes-check
+
   lockstep:
     name: Lockstep versions
     runs-on: ubuntu-latest

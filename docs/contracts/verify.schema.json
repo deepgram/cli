@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/deepgram/cli/blob/main/docs/contracts/verify.schema.json",
+  "title": "scripts/verify.py --json",
+  "description": "The report `make verify ARGS=\"--json\"` prints on stdout: one entry per check, and for a failed check the findings to fix.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "ok", "checks"],
+  "properties": {
+    "version": {
+      "description": "The format version. A change that removes or renames a field raises it.",
+      "const": 1
+    },
+    "ok": {
+      "description": "True when no check that ran failed. Mirrors the exit code: 0 when true, 1 when false.",
+      "type": "boolean"
+    },
+    "checks": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/check" }
+    }
+  },
+  "$defs": {
+    "check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "status", "command", "seconds", "fix", "findings", "output"],
+      "properties": {
+        "name": {
+          "enum": ["format", "lint", "types", "lockstep", "readmes", "manifest", "tests"]
+        },
+        "status": {
+          "description": "From the command's exit code. `skipped` means --only or --skip left it out.",
+          "enum": ["pass", "fail", "skipped"]
+        },
+        "command": {
+          "description": "The command, with globs unexpanded, for a person to rerun.",
+          "type": "string"
+        },
+        "seconds": { "type": "number", "minimum": 0 },
+        "fix": {
+          "description": "On a failed check, a command that repairs this kind of failure, when one exists.",
+          "type": ["string", "null"]
+        },
+        "findings": {
+          "description": "Empty unless the check failed and its output could be read.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/finding" }
+        },
+        "output": {
+          "description": "On a failed check with no findings, the tail of the command's raw output.",
+          "type": ["string", "null"]
+        }
+      }
+    },
+    "finding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rule", "message", "file", "line", "column", "hint", "detail"],
+      "properties": {
+        "rule": {
+          "description": "The tool's rule or error code (`F401`, `return-value`), or the kind of failure (`lockstep`, `readme-stale`, `manifest`, `test-failure`, `test-error`).",
+          "type": "string",
+          "minLength": 1
+        },
+        "message": { "type": "string" },
+        "file": {
+          "description": "Relative to the repository root, with forward slashes.",
+          "type": ["string", "null"]
+        },
+        "line": { "type": ["integer", "null"], "minimum": 1 },
+        "column": { "type": ["integer", "null"], "minimum": 1 },
+        "hint": {
+          "description": "How to fix or reproduce this one finding, when the tool says.",
+          "type": ["string", "null"]
+        },
+        "detail": {
+          "description": "For a test, the end of its failure output.",
+          "type": ["string", "null"]
+        }
+      }
+    }
+  }
+}
