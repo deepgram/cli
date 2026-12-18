@@ -584,16 +584,20 @@ class InitCommand(BaseCommand):
 
     def _handle_list(self, search: str | None) -> list[dict[str, Any]]:
         """List templates and return structured data."""
-        with console.status("[blue]Fetching templates...[/blue]"):
+        from deepctl_core.output import get_output_format
+
+        default_output = get_output_format() == "default"
+        progress_console = console if default_output else status_console
+        with progress_console.status("[blue]Fetching templates...[/blue]"):
             response = templates_api.list_templates(search=search)
 
         templates = response.items
-        if not templates:
-            console.print("[yellow]No templates found[/yellow]")
-            return []
-
-        self._print_templates_table(templates)
-        console.print(f"\n[dim]{len(templates)} template(s)[/dim]")
+        if default_output:
+            if templates:
+                self._print_templates_table(templates)
+                console.print(f"\n[dim]{len(templates)} template(s)[/dim]")
+            else:
+                console.print("[yellow]No templates found[/yellow]")
         return [t.model_dump() for t in templates]
 
     # ── Interactive picker ────────────────────────────────────────────────────
