@@ -177,8 +177,8 @@ class RequestsCommand(BaseCommand):
         elif last_day:
             start_dt = datetime.now() - timedelta(days=1)
             end_dt = datetime.now()
-        elif start_date:
-            start_dt = datetime.fromisoformat(start_date)
+        elif start_date or end_date:
+            start_dt = datetime.fromisoformat(start_date) if start_date else None
             end_dt = datetime.fromisoformat(end_date) if end_date else datetime.now()
 
         status_console.print("[blue]Fetching request history...[/blue]")
