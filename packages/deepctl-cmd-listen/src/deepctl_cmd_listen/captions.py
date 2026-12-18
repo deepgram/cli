@@ -162,20 +162,19 @@ class StreamingCaptionWriter:
 # ── Timestamp helpers ──────────────────────────────────────────────────────────
 
 
+def _fmt_timestamp(seconds: float, separator: str) -> str:
+    total_ms = round(max(0.0, seconds) * 1000)
+    total_seconds, milliseconds = divmod(total_ms, 1000)
+    total_minutes, whole_seconds = divmod(total_seconds, 60)
+    hours, minutes = divmod(total_minutes, 60)
+    return f"{hours:02d}:{minutes:02d}:{whole_seconds:02d}{separator}{milliseconds:03d}"
+
+
 def _fmt_webvtt(seconds: float) -> str:
     """Format seconds as a WebVTT timestamp: HH:MM:SS.mmm"""
-    seconds = max(0.0, seconds)
-    h = int(seconds // 3600)
-    m = int((seconds % 3600) // 60)
-    s = seconds % 60
-    return f"{h:02d}:{m:02d}:{s:06.3f}"
+    return _fmt_timestamp(seconds, ".")
 
 
 def _fmt_srt(seconds: float) -> str:
     """Format seconds as an SRT timestamp: HH:MM:SS,mmm"""
-    seconds = max(0.0, seconds)
-    h = int(seconds // 3600)
-    m = int((seconds % 3600) // 60)
-    s = int(seconds % 60)
-    ms = round((seconds % 1) * 1000)
-    return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
+    return _fmt_timestamp(seconds, ",")
