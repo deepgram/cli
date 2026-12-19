@@ -276,7 +276,7 @@ class TestHelpCache:
         assert len(key["files"]) <= _cache.MAX_KEY_FILES == 32
         assert _cache.MAX_KEY_ENV == 64
         assert len(key["env"]) == len(
-            set(_cache.HELP_ENV_VARS) | set(AGENT_VARS) | {"PATH"}
+            set(_cache.HELP_ENV_VARS) | set(AGENT_VARS)
         )
         assert len(key["env"]) <= _cache.MAX_KEY_ENV
 
@@ -673,23 +673,14 @@ class TestKeyTrustAndAgentState:
         marker = tmp_path / "devin-marker"
         monkeypatch.setattr(agents, "DEVIN_MARKER", str(marker))
         names, files = agents.hard_inputs()
-        assert "PATH" in names and set(HARD_ENV_VARS) <= set(names)
+        assert set(HARD_ENV_VARS) <= set(names)
         assert files == ((str(marker),) if os.name == "posix" else ())
         inputs = _cache.key_inputs()
         assert set(names) | {"DG_AGENT"} <= set(inputs["env"])
-        assert inputs["env"]["PATH"] == os.environ.get("PATH")
         if os.name == "posix":
             assert _key_files()[str(marker)] == {"path": str(marker), "absent": True}
             marker.write_text("")
             assert _cache.key_inputs() != inputs
-
-    def test_pi_path_changes_the_key(
-        self, homes: Homes, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        monkeypatch.setenv("PATH", "/usr/bin:/bin")
-        before = _cache.key_inputs()
-        monkeypatch.setenv("PATH", "/home/x/.pi/agent:/usr/bin:/bin")
-        assert _cache.key_inputs()["env"] != before["env"]
 
     def test_telemetry_sink_changes_the_key(
         self, homes: Homes, monkeypatch: pytest.MonkeyPatch

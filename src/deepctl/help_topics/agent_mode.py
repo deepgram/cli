@@ -170,7 +170,7 @@ def render(
     lines += [
         "",
         *_para(
-            f"For {agents.DEVIN_MARKER} or a .pi/agent entry in PATH, run with "
+            f"For {agents.DEVIN_MARKER}, run with "
             "DG_AGENT=0 for human output. The config file rules below still apply."
         ),
         "",

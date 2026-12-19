@@ -65,8 +65,6 @@ HARD_ENV_VALUES: dict[str, tuple[str, ...]] = {
 # A file some agent sandboxes create (POSIX only). A module attribute so
 # tests can point it elsewhere.
 DEVIN_MARKER = "/opt/.devin"
-# The variable the pi row reads.
-HARD_PATH_VAR = "PATH"
 
 
 def _set(env: Mapping[str, str], name: str) -> bool:
@@ -84,8 +82,7 @@ class Match(NamedTuple):
     """A hard signal that matched."""
 
     agent_id: str
-    # The variable that matched, or a description of the check (rows that
-    # are a file or a PATH entry).
+    # The variable that matched, or the file (the Devin row).
     reason: str
     # True for the checks that aren't a variable someone set on purpose.
     session: bool = False
@@ -142,13 +139,6 @@ def _devin(env: Mapping[str, str]) -> Match | None:
     except (OSError, ValueError):
         return None
     return Match("devin", DEVIN_MARKER, session=True) if found else None
-
-
-def _pi(env: Mapping[str, str]) -> Match | None:
-    path = env.get(HARD_PATH_VAR, "")
-    if "/.pi/agent" in path or "\\.pi\\agent" in path:
-        return Match("pi", "a .pi/agent entry in PATH", session=True)
-    return None
 
 
 # Order matters: Amp also sets CLAUDECODE, so AGENT comes first.
@@ -224,11 +214,13 @@ HARD_SIGNALS: tuple[HardSignal, ...] = (
         ("aider",),
         _aider,
     ),
+    # No row reads PATH: pi's tool folder (~/.pi/agent/bin) can sit in a
+    # person's own PATH, where it says pi is installed, not that pi started
+    # this process. pi sessions set AI_AGENT=pi, which the first row reads.
     HardSignal(DEVIN_MARKER, "exists", ("vercel",), _devin),
-    HardSignal("PATH", "has .pi/agent", ("gh",), _pi),
 )
 
-# Every environment variable a hard signal reads, except PATH.
+# Every environment variable a hard signal reads.
 HARD_ENV_VARS: tuple[str, ...] = (
     "AI_AGENT",
     "AGENT",
@@ -256,10 +248,10 @@ HARD_ENV_VARS: tuple[str, ...] = (
 
 def hard_inputs() -> tuple[tuple[str, ...], tuple[str, ...]]:
     """Everything a hard signal reads, for a cache that must never be
-    served under a different agent state: every variable name (``PATH``
-    included) and every file (the Devin marker, POSIX only)."""
+    served under a different agent state: every variable name and every
+    file (the Devin marker, POSIX only)."""
     files = (DEVIN_MARKER,) if os.name == "posix" else ()
-    return (*HARD_ENV_VARS, HARD_PATH_VAR), files
+    return HARD_ENV_VARS, files
 
 
 def _environ(env: Mapping[str, str] | None) -> Mapping[str, str]:

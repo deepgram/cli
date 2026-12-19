@@ -69,7 +69,6 @@ def test_every_row_and_source_is_listed() -> None:
         ({"CLAUDECODE": " "}, "CLAUDECODE "),
         ({"AGENT": "goose"}, "AGENT "),
         ({"OR_SITE_URL": "https://aider.chat"}, "OR_APP_NAME / OR_SITE_URL"),
-        ({"PATH": "/h/.pi/agent:/usr/bin"}, "PATH "),
     ],
 )
 def test_matched_row_says_yes(env: dict[str, str], row: str) -> None:
@@ -112,9 +111,23 @@ def test_dg_agent_1() -> None:
     assert "Agent mode: on, because DG_AGENT=1." in _render(DG_AGENT="1")
 
 
-def test_session_rows() -> None:
+def test_pi_in_path_matches_nothing() -> None:
     text = _render(PATH="/h/.pi/agent:/usr/bin")
-    assert "Agent mode: on, because a .pi/agent entry in PATH matched." in text
+    assert "Agent mode: off. No signal matched." in text
+    assert "PATH " not in text
+
+
+def test_session_rows(monkeypatch: pytest.MonkeyPatch) -> None:
+    found = agents.Match("devin", "/opt/.devin", session=True)
+    rows = tuple(
+        signal._replace(match=lambda env: found)
+        if signal.name == "/opt/.devin"
+        else signal
+        for signal in agents.HARD_SIGNALS
+    )
+    monkeypatch.setattr(agents, "HARD_SIGNALS", rows)
+    text = _render()
+    assert "Agent mode: on, because /opt/.devin matched." in text
     assert "unset NAME" in text
 
 
