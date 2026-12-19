@@ -58,6 +58,9 @@ NOT_HARD = [
     {"AGENT": "claude"},
     {"CURSOR_EXTENSION_HOST_ROLE": "user"},
     {"OR_APP_NAME": "other"},
+    # pi's tool folder in a person's own PATH: pi is installed, not running.
+    {"PATH": "/home/u/.pi/agent/bin:/usr/bin"},
+    {"PATH": "C:\\Users\\u\\.pi\\agent\\bin;C:\\Windows"},
 ]
 
 
@@ -137,20 +140,35 @@ class TestTable:
         assert found is not None and found.reason == "AI_AGENT"
 
     @pytest.mark.parametrize(
+        "env",
+        [{"AI_AGENT": "pi"}],
+    )
+    def test_pi_session_is_hard(self, env):
+        """What pi's CLI sets for every process it starts, with pi's tool
+        folder in PATH as it is there."""
+        found = agents.hard_match(
+            _env(PATH="/home/u/.pi/agent/bin:/usr/bin", **{**env})
+        )
+        assert found is not None
+        assert (found.agent_id, found.session) == ("pi", False)
+
+    @pytest.mark.parametrize(
         "path",
         [
             "/home/u/.pi/agent/bin:/usr/bin",
             "C:\\Users\\u\\.pi\\agent\\bin;C:\\Windows",
         ],
     )
-    def test_pi_path_entry(self, path):
-        found = agents.hard_match({"PATH": path})
-        assert found is not None
-        assert (found.agent_id, found.session) == ("pi", True)
-        assert found.reason == "a .pi/agent entry in PATH"
+    def test_pi_in_path_alone_is_a_person(self, path):
+        """A person who installed pi has its tool folder in PATH; that alone
+        never switches agent mode or the trust rules."""
+        env = {"PATH": path, "TERM": "xterm-256color"}
+        assert agents.is_ai_agent(env) is False
+        assert agents.agent_mode(env) is False
+        assert agents.detect(env, []).agent_id is None
 
-    def test_pi_needs_a_path_segment(self):
-        assert agents.is_ai_agent({"PATH": "/opt/xpi/agent:/usr/bin"}) is False
+    def test_no_row_reads_path(self):
+        assert "PATH" not in agents.hard_inputs()[0]
 
     @pytest.mark.skipif(sys.platform == "win32", reason="POSIX marker file")
     def test_devin_marker_file(self, monkeypatch, tmp_path):
@@ -291,14 +309,21 @@ class TestNotice:
         )
         assert not any(word in line for word in self.SHELL_WORDS)
 
-    def test_session_row(self, person):
-        line = agents.mode_notice("deepctl", {"PATH": "/h/.pi/agent:/usr/bin"})
+    @pytest.mark.skipif(sys.platform == "win32", reason="POSIX marker file")
+    def test_session_row(self, person, monkeypatch, tmp_path):
+        marker = tmp_path / ".devin"
+        marker.write_text("")
+        monkeypatch.setattr(agents, "DEVIN_MARKER", str(marker))
+        line = agents.mode_notice("deepctl", _env())
         assert line == (
-            "This shell looks like an AI agent session (detected via a .pi/agent "
-            "entry in PATH). If you are a person, see deepctl help agent-mode. "
+            f"This shell looks like an AI agent session (detected via {marker}). "
+            "If you are a person, see deepctl help agent-mode. "
             "AI agents: don't change this."
         )
         assert not any(word in line for word in self.SHELL_WORDS)
+
+    def test_pi_in_path_prints_no_notice(self, person):
+        assert agents.mode_notice("dg", {"PATH": "/h/.pi/agent:/usr/bin"}) is None
 
     @pytest.mark.parametrize("value", ["0", "1"])
     def test_never_when_dg_agent_decides(self, person, value):

@@ -38,7 +38,6 @@ SIGNALS
   CURSOR_EXTENSION_HOST_ROLE      agent-exec      -     gh, vercel
   OR_APP_NAME / OR_SITE_URL       Aider / aider   -     aider
   /opt/.devin                     exists          -     vercel
-  PATH                            has .pi/agent   -     gh
 
   "set" means present and not empty.
 
@@ -56,8 +55,8 @@ IF YOU ARE A PERSON
     PowerShell      Remove-Item Env:CLAUDECODE
     cmd             set CLAUDECODE=
 
-  For /opt/.devin or a .pi/agent entry in PATH, run with DG_AGENT=0 for
-  human output. The config file rules below still apply.
+  For /opt/.devin, run with DG_AGENT=0 for human output. The config file
+  rules below still apply.
 
 CONFIG FILES IN AGENT SESSIONS
 

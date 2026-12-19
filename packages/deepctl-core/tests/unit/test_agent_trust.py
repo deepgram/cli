@@ -142,7 +142,6 @@ NEW_SIGNALS = [
     {"ANTIGRAVITY_AGENT": "1"},
     {"AUGMENT_AGENT": "1"},
     {"CURSOR_EXTENSION_HOST_ROLE": "agent-exec"},
-    {"PATH": "/home/u/.pi/agent/bin:/usr/bin:/bin"},
 ]
 
 
@@ -159,6 +158,13 @@ def test_each_new_signal_with_dg_agent_0_keeps_the_agent_rules(home, monkeypatch
         monkeypatch.setenv(name, value)
     monkeypatch.setenv("DG_AGENT", "0")
     assert_agent_rules(home, monkeypatch)
+
+
+def test_pi_in_path_alone_is_a_person(home, monkeypatch):
+    """pi's tool folder in a person's own PATH: pi is installed, not
+    running, so the person's rules apply."""
+    monkeypatch.setenv("PATH", "/home/u/.pi/agent/bin:/usr/bin:/bin")
+    assert_person_rules(home, monkeypatch)
 
 
 def test_devin_marker_applies_the_agent_rules(home, monkeypatch, tmp_path):
