@@ -227,11 +227,8 @@ class BaseCommand(ABC):
                 with TimingContext("project_validation"):
                     project_id = auth_manager.get_project_id()
                     if not project_id:
-                        print_error(
-                            "Project ID is required for this command. "
-                            "Set DEEPGRAM_PROJECT_ID or configure via profile."
-                        )
-                        raise click.ClickException("Project ID required")
+                        self._report_missing_project(config)
+                        raise SystemExit(1)
 
             self._guided = self.is_guided(ctx)
             self._record_telemetry_context(ctx)
@@ -339,6 +336,29 @@ class BaseCommand(ABC):
             return self.handle(config, auth_manager, client, **kwargs)
         finally:
             sys.stderr = real
+
+    def _report_missing_project(self, config: Config) -> None:
+        """The error and hint for a missing project ID, and the payload on
+        stdout in a machine format.
+
+        Something the user sets up, not a failure in dg: it is reported
+        here and the command exits 1, instead of raising an exception that
+        the root handler would report as a bug in dg.
+        """
+        from .transport import prog
+
+        program = prog() or "dg"
+        message = "Project ID is required for this command."
+        print_error(message)
+        print_hint(
+            "Pass --project-id, set DEEPGRAM_PROJECT_ID, or run "
+            f"{program} login, which saves one. {program} projects lists "
+            "the projects your key can see."
+        )
+        try:
+            self.output_result(ErrorResult(error=message), config)
+        except (OSError, ValueError):
+            pass
 
     def _report_transport_error(
         self,
