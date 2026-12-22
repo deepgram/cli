@@ -104,7 +104,7 @@ dev = [
 
 [project.urls]
 Homepage = "https://github.com/deepgram/cli"
-Documentation = "https://developers.deepgram.com/docs/cli"
+Documentation = "https://developers.deepgram.com/developer-tools/cli/getting-started"
 Repository = "https://github.com/deepgram/cli"
 "Bug Tracker" = "https://github.com/deepgram/cli/issues"
 "Community" = "https://discord.gg/deepgram"
