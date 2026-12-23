@@ -158,7 +158,10 @@ class TestCommandErrors:
         proc = _dg(home, "keys", DG_AGENT=dg_agent, **_no_user_config(home))
         assert proc.returncode == 1
         assert proc.stderr.count("Project ID is required for this command.") == 1
-        assert "--project-id" in proc.stderr and "DEEPGRAM_PROJECT_ID" in proc.stderr
+        assert "--project-id" in proc.stderr
+        # An agent is told to list the projects; a person, every way to set one.
+        assert ("ask the user" in proc.stderr) == (dg_agent == "1")
+        assert ("DEEPGRAM_PROJECT_ID" in proc.stderr) == (dg_agent == "0")
         assert "Command failed" not in proc.stderr
         assert "bug in dg" not in proc.stderr
         assert "github.com/deepgram/cli/issues" not in proc.stderr
@@ -169,6 +172,8 @@ class TestCommandErrors:
         payload = json.loads(proc.stdout)
         assert payload["status"] == "error"
         assert payload["error"] == "Project ID is required for this command."
+        assert payload["code"] == "project_required"
+        assert "--project-id" in payload["hint"]
 
     def test_login_errors_go_to_stderr(self, home: Path) -> None:
         proc = _dg(home, "login", "--api-key", "bad", DG_AGENT="0")

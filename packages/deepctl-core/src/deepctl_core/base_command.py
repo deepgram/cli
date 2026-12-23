@@ -338,25 +338,30 @@ class BaseCommand(ABC):
             sys.stderr = real
 
     def _report_missing_project(self, config: Config) -> None:
-        """The error and hint for a missing project ID, and the payload on
-        stdout in a machine format.
+        """Two stderr lines, and the coded result on stdout.
 
-        Something the user sets up, not a failure in dg: it is reported
-        here and the command exits 1, instead of raising an exception that
-        the root handler would report as a bug in dg.
+        The user has to set a project ID, so this isn't raised: the root
+        handler would report it as a bug in dg.
         """
+        from rich.markup import escape
+
+        from . import messages as msg
+        from .output import agent_mode
         from .transport import prog
 
-        program = prog() or "dg"
-        message = "Project ID is required for this command."
-        print_error(message)
-        print_hint(
-            "Pass --project-id, set DEEPGRAM_PROJECT_ID, or run "
-            f"{program} login, which saves one. {program} projects lists "
-            "the projects your key can see."
-        )
+        hint = msg.A_PROJECT_REQUIRED if agent_mode() else msg.H_PROJECT_REQUIRED
+        hint = hint.format(prog=prog() or "dg")
+        print_error(msg.E_PROJECT_REQUIRED)
+        print_hint(escape(hint))
         try:
-            self.output_result(ErrorResult(error=message), config)
+            self.output_result(
+                CodedErrorResult(
+                    error=msg.E_PROJECT_REQUIRED,
+                    code=msg.CODE_PROJECT_REQUIRED,
+                    hint=hint,
+                ),
+                config,
+            )
         except (OSError, ValueError):
             pass
 
