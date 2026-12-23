@@ -74,6 +74,19 @@ def _dg(home: Path, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
     )
 
 
+def _no_user_config(home: Path) -> dict[str, str]:
+    """On Windows the user config is in the profile's AppData, not HOME: point it
+    into the test's home so a developer's own profile (and its project ID)
+    isn't read."""
+    if sys.platform != "win32":
+        return {}
+    return {
+        "USERPROFILE": str(home),
+        "APPDATA": str(home / "AppData" / "Roaming"),
+        "LOCALAPPDATA": str(home / "AppData" / "Local"),
+    }
+
+
 def _user_config(home: Path) -> Path:
     path = home / ".config" / "deepctl" / "config.yaml"
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -135,6 +148,32 @@ class TestCommandErrors:
         assert proc.returncode == 1
         assert proc.stdout == ""
         assert proc.stderr.count("File not found") == 1
+
+    @pytest.mark.parametrize("dg_agent", ["1", "0"])
+    def test_missing_project_is_not_a_bug_in_dg(
+        self, home: Path, dg_agent: str
+    ) -> None:
+        """A key and no project ID: the user's setup, reported once with
+        what to do, never through the root handler's catch-all."""
+        proc = _dg(home, "keys", DG_AGENT=dg_agent, **_no_user_config(home))
+        assert proc.returncode == 1
+        assert proc.stderr.count("Project ID is required for this command.") == 1
+        assert "--project-id" in proc.stderr
+        # An agent is told to list the projects; a person, every way to set one.
+        assert ("ask the user" in proc.stderr) == (dg_agent == "1")
+        assert ("DEEPGRAM_PROJECT_ID" in proc.stderr) == (dg_agent == "0")
+        assert "Command failed" not in proc.stderr
+        assert "bug in dg" not in proc.stderr
+        assert "github.com/deepgram/cli/issues" not in proc.stderr
+
+    def test_missing_project_machine_format(self, home: Path) -> None:
+        proc = _dg(home, "-o", "json", "keys", **_no_user_config(home))
+        assert proc.returncode == 1
+        payload = json.loads(proc.stdout)
+        assert payload["status"] == "error"
+        assert payload["error"] == "Project ID is required for this command."
+        assert payload["code"] == "project_required"
+        assert "--project-id" in payload["hint"]
 
     def test_login_errors_go_to_stderr(self, home: Path) -> None:
         proc = _dg(home, "login", "--api-key", "bad", DG_AGENT="0")

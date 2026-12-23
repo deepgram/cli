@@ -235,6 +235,19 @@ E_SAVE_CUSTOM_CONFIG = (
     "--config."
 )
 
+# ── Project ID ───────────────────────────────────────────────────
+
+CODE_PROJECT_REQUIRED = "project_required"
+E_PROJECT_REQUIRED = "Project ID is required for this command."
+H_PROJECT_REQUIRED = (
+    "Pass --project-id, set DEEPGRAM_PROJECT_ID, or run {prog} login. "
+    "To list your projects, run {prog} projects."
+)
+A_PROJECT_REQUIRED = (
+    "Run {prog} projects to list the projects, then run this command again with "
+    "--project-id. If there is more than one project, ask the user which to use."
+)
+
 # ── Cancelled and unexpected errors (the root handler) ───────────
 
 E_CANCELLED = "Cancelled."

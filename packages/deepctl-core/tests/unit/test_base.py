@@ -303,9 +303,15 @@ class TestBaseCommand:
     @pytest.mark.unit
     @patch("deepctl_core.base_command.AuthManager")
     @patch("deepctl_core.base_command.DeepgramClient")
+    @patch("deepctl_core.base_command.print_hint")
     @patch("deepctl_core.base_command.print_error")
     def test_execute_with_project_required_failure(
-        self, mock_print_error, mock_client_class, mock_auth_class, mock_context
+        self,
+        mock_print_error,
+        mock_print_hint,
+        mock_client_class,
+        mock_auth_class,
+        mock_context,
     ):
         """Test command execution with project required but no project ID."""
         # Setup mocks
@@ -330,14 +336,22 @@ class TestBaseCommand:
 
         command = ProjectCommand()
 
-        # Execute should raise ClickException
-        with pytest.raises(click.ClickException, match="Project ID required"):
+        # A setup problem the command reports itself: exit 1, and no
+        # ClickException for the root handler to report as a bug in dg.
+        with (
+            patch("deepctl_core.transport.prog", return_value="dg"),
+            patch("deepctl_core.output.agent_mode", return_value=False),
+            pytest.raises(SystemExit) as exc_info,
+        ):
             command.execute(mock_context)
+        assert exc_info.value.code == 1
 
-        # Verify error was printed to stderr via print_error
         mock_print_error.assert_called_once_with(
-            "Project ID is required for this command. "
-            "Set DEEPGRAM_PROJECT_ID or configure via profile."
+            "Project ID is required for this command."
+        )
+        mock_print_hint.assert_called_once_with(
+            "Pass --project-id, set DEEPGRAM_PROJECT_ID, or run dg login. "
+            "To list your projects, run dg projects."
         )
 
     @pytest.mark.unit
